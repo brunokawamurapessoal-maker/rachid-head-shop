@@ -1,0 +1,31 @@
+import { createClient } from "@supabase/supabase-js";
+
+export function isSupabaseAuthConfigured() {
+  return Boolean(
+    process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() &&
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim() &&
+    process.env.SUPABASE_SERVICE_ROLE_KEY?.trim()
+  );
+}
+
+function supabaseUrl() {
+  const url = (process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL)?.trim().replace(/\/+$/, "");
+  if (!url) throw new Error("SUPABASE_URL não está configurada.");
+  return url;
+}
+
+export function createSupabaseAdminClient() {
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+  if (!serviceKey) throw new Error("SUPABASE_SERVICE_ROLE_KEY não está configurada.");
+  return createClient(supabaseUrl(), serviceKey, {
+    auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false },
+  });
+}
+
+export function createSupabasePublicClient() {
+  const publicKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim();
+  if (!publicKey) throw new Error("NEXT_PUBLIC_SUPABASE_ANON_KEY não está configurada.");
+  return createClient(supabaseUrl(), publicKey, {
+    auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false },
+  });
+}

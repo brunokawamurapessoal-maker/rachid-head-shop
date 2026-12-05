@@ -104,7 +104,8 @@ model Customer {
   name              String
   email             String   @unique
   phone             String
-  passwordHash      String
+  passwordHash      String?
+  authUserId        String?  @unique
   sessionVersion    Int      @default(0)
   cpfHash           String?  @unique
   postalCode        String   @default("")

@@ -1,4 +1,4 @@
-import { createHmac, randomBytes, randomInt, scrypt as callbackScrypt, timingSafeEqual } from "node:crypto";
+import { createHmac, scrypt as callbackScrypt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
 import type { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
@@ -35,14 +35,6 @@ export function hashRecoveryKey(purpose: "email" | "ip", value: string) {
   return hmacPurpose(`recovery-${purpose}`, value);
 }
 
-export function createRecoveryCode() {
-  return String(randomInt(10_000_000, 100_000_000));
-}
-
-export function hashRecoveryCode(code: string) {
-  return hmacPurpose("recovery-code", code);
-}
-
 export function safeHashEqual(actual: string, expected: string) {
   const actualBytes = Buffer.from(actual, "hex");
   const expectedBytes = Buffer.from(expected, "hex");
@@ -52,12 +44,6 @@ export function safeHashEqual(actual: string, expected: string) {
 function sessionSecret() {
   const secret = process.env.CUSTOMER_SESSION_SECRET;
   return secret && secret.length >= 32 ? secret : null;
-}
-
-export async function hashCustomerPassword(password: string) {
-  const salt = randomBytes(16);
-  const derived = await scrypt(password, salt, 64) as Buffer;
-  return `${salt.toString("base64url")}.${derived.toString("base64url")}`;
 }
 
 export async function verifyCustomerPassword(password: string, stored: string) {
