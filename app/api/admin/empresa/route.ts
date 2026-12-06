@@ -11,14 +11,11 @@ type StoreInput = Record<StoreField, string>;
 type StoreSettingsRow = StoreInput & { id: string; updatedAt: Date };
 
 async function getOrCreateSettings() {
-  await prisma.$executeRaw`
-    INSERT OR IGNORE INTO "StoreSettings" ("id", "updatedAt") VALUES ('main', CURRENT_TIMESTAMP)
-  `;
-  const [settings] = await prisma.$queryRaw<StoreSettingsRow[]>`
-    SELECT * FROM "StoreSettings" WHERE "id" = 'main'
-  `;
-  if (!settings) throw new Error("Os dados da empresa não foram encontrados após a criação.");
-  return settings;
+  return prisma.storeSettings.upsert({
+    where: { id: "main" },
+    create: { id: "main" },
+    update: {},
+  });
 }
 
 export async function GET(request: NextRequest) {

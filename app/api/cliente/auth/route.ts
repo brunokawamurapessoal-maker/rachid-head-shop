@@ -15,6 +15,24 @@ import { createSupabaseAdminClient, createSupabasePublicClient } from "@/lib/sup
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+async function findSupabaseAuthUserByEmail(
+  supabaseAdmin: ReturnType<typeof createSupabaseAdminClient>,
+  email: string,
+) {
+  const perPage = 1000;
+  let page = 1;
+
+  while (true) {
+    const { data, error } = await supabaseAdmin.auth.admin.listUsers({ page, perPage });
+    if (error) throw error;
+
+    const user = data.users.find((candidate) => candidate.email?.toLowerCase() === email);
+    if (user) return user;
+    if (page >= data.lastPage) return null;
+    page++;
+  }
+}
+
 export async function GET(request: NextRequest) {
   const customerId = await getCustomerIdFromSession(request);
   if (!customerId) return NextResponse.json({ authenticated: false }, { headers: { "Cache-Control": "no-store" } });
@@ -121,18 +139,39 @@ export async function POST(request: NextRequest) {
           return NextResponse.json({ erro: "E-mail ou senha incorretos." }, { status: 401 });
         }
 
-        const { data: migratedUser, error: migrationError } = await supabaseAdmin.auth.admin.createUser({
-          email,
-          password: body.password,
-          email_confirm: true,
-        });
-        if (migrationError || !migratedUser.user) {
+        let migratedAuthUserId: string;
+        try {
+          const { data: migratedUser, error: migrationError } = await supabaseAdmin.auth.admin.createUser({
+            email,
+            password: body.password,
+            email_confirm: true,
+          });
+          if (migrationError?.code === "email_exists") {
+            const existingAuthUser = await findSupabaseAuthUserByEmail(supabaseAdmin, email);
+            if (!existingAuthUser) throw migrationError;
+
+            const { data: updatedUser, error: updateError } = await supabaseAdmin.auth.admin.updateUserById(
+              existingAuthUser.id,
+              { password: body.password, email_confirm: true },
+            );
+            if (updateError || !updatedUser.user) {
+              throw updateError ?? new Error("Supabase não retornou o usuário atualizado.");
+            }
+            migratedAuthUserId = updatedUser.user.id;
+          } else {
+            if (migrationError || !migratedUser.user) {
+              throw migrationError ?? new Error("Supabase não retornou o usuário criado.");
+            }
+            migratedAuthUserId = migratedUser.user.id;
+          }
+        } catch (migrationError) {
           console.error("Falha ao migrar conta legada para Supabase Auth:", migrationError);
           return NextResponse.json({ erro: "Não foi possível migrar sua conta agora. Tente novamente." }, { status: 503 });
         }
+
         existing = await prisma.customer.update({
           where: { id: existing.id },
-          data: { authUserId: migratedUser.user.id, passwordHash: null },
+          data: { authUserId: migratedAuthUserId, passwordHash: null },
         });
       }
       customer = {
