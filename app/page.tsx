@@ -3,6 +3,7 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
+import { QRCodeSVG } from "qrcode.react";
 
 type Category = { id: string; name: string; icon: string; count: number };
 type Product = {
@@ -89,7 +90,14 @@ export default function Home() {
   const [paymentMethod, setPaymentMethod] = useState("pix");
   const [cashChangeFor, setCashChangeFor] = useState("");
   const [orderError, setOrderError] = useState("");
-  const [orderResult, setOrderResult] = useState<{ id: string; total: number; whatsappUrl: string; shippingPending: boolean } | null>(null);
+  const [orderResult, setOrderResult] = useState<{
+    id: string;
+    total: number;
+    whatsappUrl: string;
+    shippingPending: boolean;
+    pixPayload: string | null;
+  } | null>(null);
+  const [pixCopied, setPixCopied] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -336,7 +344,14 @@ export default function Home() {
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.erro || "Não foi possível registrar o pedido.");
-      setOrderResult({ id: data.id, total: data.total, whatsappUrl: data.whatsappUrl, shippingPending: data.fretePendente });
+      setOrderResult({
+        id: data.id,
+        total: data.total,
+        whatsappUrl: data.whatsappUrl,
+        shippingPending: data.fretePendente,
+        pixPayload: typeof data.pixPayload === "string" ? data.pixPayload : null,
+      });
+      setPixCopied(false);
       setCart([]);
       setShipping([]);
       setSelectedShipping("");
@@ -344,6 +359,18 @@ export default function Home() {
       setToast("Pedido registrado. Envie o resumo pelo WhatsApp.");
     } catch (error) {
       setOrderError(error instanceof Error ? error.message : "Erro ao registrar pedido.");
+    }
+  }
+
+  async function copyPixCode() {
+    const payload = orderResult?.pixPayload;
+    if (!payload) return;
+    try {
+      await navigator.clipboard.writeText(payload);
+      setPixCopied(true);
+      setToast("Código Pix copiado.");
+    } catch {
+      setToast("Não foi possível copiar o código Pix. Use o QR code.");
     }
   }
 
@@ -443,11 +470,23 @@ export default function Home() {
         <section className="payment-section section-wrap" id="pagamento">
           <div className="section-heading"><div><span className="eyebrow">PAGAMENTO</span><h2>Finalize com <em>tranquilidade.</em></h2></div><p>Seu pedido é salvo no banco de dados. A confirmação financeira é feita manualmente pela loja.</p></div>
           <div className="payment-grid">
-            <div className="payment-card"><span>PIX</span><h3>Pix</h3><p>5% de desconto no subtotal. Chave e confirmação devem ser combinadas com a loja.</p></div>
+            <div className="payment-card"><span>PIX</span><h3>Pix</h3><p>5% de desconto no subtotal. Após confirmar o pedido, escaneie o QR code ou copie o código Pix.</p></div>
             <div className="payment-card"><span>CC</span><h3>Cartão de crédito</h3><p>Informe sua preferência de pagamento no pedido. O site não coleta dados do cartão.</p></div>
             <div className="payment-card"><span>BL</span><h3>Boleto</h3><p>O site não emite boleto. A loja orientará você após receber o pedido.</p></div>
           </div>
-          {orderResult ? <div className="order-success"><span className="success-mark">✓</span><div><strong>Pedido registrado</strong><p>Número: <b>{orderResult.id}</b> · {orderResult.shippingPending ? "Frete a combinar" : `Total: ${money(orderResult.total)}`}<br />O WhatsApp abrirá com os dados do pedido preenchidos. Toque em enviar para encaminhá-los à loja.</p><a className="button button-primary whatsapp-order-button" href={orderResult.whatsappUrl} target="_blank" rel="noreferrer">Enviar resumo pelo WhatsApp <span>↗</span></a></div></div> : null}
+          {orderResult ? <div className="order-success"><span className="success-mark">✓</span><div><strong>Pedido registrado</strong><p>Número: <b>{orderResult.id}</b> · {orderResult.shippingPending ? "Frete a combinar" : `Total: ${money(orderResult.total)}`}<br />O WhatsApp abrirá com os dados do pedido preenchidos. Toque em enviar para encaminhá-los à loja.</p><a className="button button-primary whatsapp-order-button" href={orderResult.whatsappUrl} target="_blank" rel="noreferrer">Enviar resumo pelo WhatsApp <span>↗</span></a>
+            {orderResult.pixPayload ? <div className="pix-payment">
+              <div className="pix-payment-qr"><QRCodeSVG value={orderResult.pixPayload} size={220} level="M" marginSize={4} title="QR code de pagamento Pix" /></div>
+              <div className="pix-payment-content">
+                <strong>Pagamento via Pix</strong>
+                <p>{orderResult.shippingPending
+                  ? "O frete será combinado pelo WhatsApp. Este QR code não fixa um valor; informe o total combinado no aplicativo do banco."
+                  : `Escaneie o QR code para pagar ${money(orderResult.total)}.`}</p>
+                <button className="button button-outline" type="button" onClick={() => void copyPixCode()}>{pixCopied ? "Código Pix copiado" : "Copiar código Pix"}</button>
+                <p className="pix-payment-note">O pagamento ainda precisa ser confirmado manualmente pela loja.</p>
+              </div>
+            </div> : null}
+          </div></div> : null}
           {checkoutOpen ? <form className="checkout-form" onSubmit={submitOrder} id="checkout">
             <div className="checkout-heading"><div><span className="eyebrow">QUASE LÁ</span><h3>Confirme seu pedido</h3></div><button type="button" className="text-button" onClick={() => setCheckoutOpen(false)}>Fechar</button></div>
             <div className="checkout-customer">
@@ -471,6 +510,7 @@ export default function Home() {
               <label>Forma de pagamento<select value={paymentMethod} onChange={(event) => setPaymentMethod(event.target.value)}><option value="pix">Pix · 5% de desconto</option><option value="dinheiro">Dinheiro</option><option value="cartao">Cartão de crédito</option><option value="boleto">Boleto</option></select></label>
               {paymentMethod === "dinheiro" ? <label>Precisa de troco para (opcional)<input type="number" min={subtotal - pixDiscount} step="0.01" value={cashChangeFor} onChange={(event) => setCashChangeFor(event.target.value)} placeholder="Ex.: 50,00" /></label> : null}
             </div>
+            {paymentMethod === "pix" ? <p className="pix-checkout-hint">O QR code com o valor calculado será exibido depois que o pedido for registrado.</p> : null}
             {chosenShipping ? <div className="order-totals"><span>Subtotal <b>{money(subtotal)}</b></span><span>Frete <b>{chosenShipping.cotacaoPendente ? "A combinar pelo WhatsApp" : chosenShipping.gratis ? "Grátis" : money(chosenShipping.preco)}</b></span>{pixDiscount > 0 ? <span>Desconto Pix <b>− {money(pixDiscount)}</b></span> : null}<span className="grand-total">{chosenShipping.cotacaoPendente ? "Total sem frete" : "Total"} <b>{money(total)}</b></span>{chosenShipping.cotacaoPendente ? <small>O valor da entrega terceirizada será confirmado no WhatsApp.</small> : null}</div> : null}
             {orderError ? <p className="form-error">{orderError}</p> : null}
             <button className="button button-primary submit-order" type="submit" disabled={!chosenShipping || shippingLoading}>Confirmar pedido e abrir WhatsApp <span>↗</span></button>

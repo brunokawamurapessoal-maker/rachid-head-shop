@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCustomerIdFromSession } from "@/lib/customer-auth";
 import { prisma } from "@/lib/prisma";
+import { createPixPayload, normalizeCnpjPixKey } from "@/lib/pix";
 import { isShippingCode, quoteShipping } from "@/lib/shipping";
 
 export const runtime = "nodejs";
@@ -37,6 +38,10 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ erro: "Confira os itens, a entrega e a forma de pagamento." }, { status: 400 });
   }
   const paymentMethod = body.pagamento as (typeof paymentMethods)[number];
+  const pixKey = paymentMethod === "pix" ? normalizeCnpjPixKey(process.env.PIX_CHAVE) : null;
+  if (paymentMethod === "pix" && !pixKey) {
+    return NextResponse.json({ erro: "A chave Pix da loja não está configurada como um CNPJ válido." }, { status: 503 });
+  }
 
   const requestedItems: Array<{ id?: unknown; quantidade?: unknown }> = body.itens;
   if (requestedItems.some((item) =>
@@ -174,16 +179,25 @@ export async function POST(request: NextRequest) {
       deliveryAddress,
       `Pagamento: ${paymentLabel}`,
       `Subtotal: ${money(subtotalInCents)}`,
+      ...(discountInCents > 0 ? [`Desconto Pix: − ${money(discountInCents)}`] : []),
       `Frete: ${shippingPending ? "A combinar pelo WhatsApp" : money(shippingInCents)}`,
       `${shippingPending ? "TOTAL (sem frete):" : "TOTAL:"} ${money(totalInCents)}`,
     ].join("\n");
     const whatsappUrl = `https://wa.me/${whatsapp}?text=${encodeURIComponent(orderSummary)}`;
+    const pixPayload = pixKey ? createPixPayload({
+      key: pixKey,
+      amountInCents: shippingPending ? null : totalInCents,
+      merchantName: store?.name || "Rachid Head Shop",
+      city: process.env.PIX_CIDADE?.trim() || store?.city || "Fortaleza",
+      transactionId: order.id,
+    }) : null;
 
     return NextResponse.json({
       id: order.id,
       status: order.status,
       total: order.totalInCents / 100,
       fretePendente: shippingPending,
+      pixPayload,
       whatsappUrl,
       mensagem: "Pedido registrado. Abra o WhatsApp para enviar o resumo à loja.",
     }, { status: 201 });
