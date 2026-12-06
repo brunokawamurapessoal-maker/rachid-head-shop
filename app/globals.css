@@ -271,7 +271,7 @@ h1, h2, h3 { font-family: var(--display); font-weight: 400; text-transform: uppe
 .admin-login h1, .admin-title-row h1 { margin: 8px 0 24px; font: 400 clamp(36px, 5vw, 52px)/1.05 var(--display); }
 .admin-login-form { display: grid; gap: 12px; }
 .admin-login-form label, .admin-product-form label, .admin-order-status { color: var(--ink); font-size: 15px; font-weight: 600; }
-.admin-login-form input, .admin-product-form input:not([type="checkbox"]), .admin-product-form select, .admin-product-form textarea, .admin-order-status select { width: 100%; min-width: 0; min-height: 48px; margin-top: 7px; padding: 10px 18px; border: 1.5px solid transparent; border-radius: var(--r-md); outline: 0; background: var(--field); color: var(--ink); font-size: 16px; }
+.admin-login-form input, .admin-product-form input:not([type="checkbox"]):not([type="file"]), .admin-product-form select, .admin-product-form textarea, .admin-order-status select { width: 100%; min-width: 0; min-height: 48px; margin-top: 7px; padding: 10px 18px; border: 1.5px solid transparent; border-radius: var(--r-md); outline: 0; background: var(--field); color: var(--ink); font-size: 16px; }
 .admin-login-form input { border-radius: var(--pill); }
 .admin-login-form input:focus, .admin-product-form input:focus, .admin-product-form select:focus, .admin-product-form textarea:focus, .admin-order-status select:focus { border-color: var(--ink); }
 .admin-login-form .button { width: 100%; margin-top: 6px; }
@@ -341,7 +341,8 @@ h1, h2, h3 { font-family: var(--display); font-weight: 400; text-transform: uppe
 .admin-category-create { display: grid; grid-template-columns: minmax(0, 1fr) 90px auto; align-items: end; gap: 10px; margin-top: 12px; padding: 14px; border-radius: var(--r-md); background: var(--surface-raised); }
 .admin-category-create .button { min-height: 48px; margin-bottom: 0; }
 .admin-category-form .admin-form-heading p { margin: 5px 0 0; color: var(--muted); font-size: 15px; }
-.admin-image-uploader > label { display: block; color: var(--ink); font-size: 15px; font-weight: 600; }
+.admin-image-uploader > label, .admin-images-section > label { display: block; color: var(--ink); font-size: 15px; font-weight: 600; }
+.admin-product-form .admin-images-section input[type="file"] { width: 100%; min-height: 48px; margin-top: 7px; padding: 8px; border: 1.5px solid var(--line); border-radius: var(--r-md); background: var(--field); color: var(--ink); font-size: 15px; }
 .admin-product-form .admin-image-uploader input[type="file"] { min-height: 48px; }
 .admin-image-uploader > small { display: block; margin-top: 6px; color: var(--muted); font-size: 13px; font-weight: 400; line-height: 1.5; }
 .admin-image-list { margin: 10px 0 0; padding: 0; display: grid; gap: 7px; list-style: none; }

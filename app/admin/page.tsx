@@ -136,6 +136,8 @@ const emptySettings: StoreSettings = {
   instagram: "",
 };
 const emptyZone = { id: "", name: "", postalCodeStart: "", postalCodeEnd: "", price: "", active: true };
+const maxProductImageSize = 4 * 1024 * 1024;
+const allowedProductImageTypes = ["image/jpeg", "image/png", "image/webp", "image/avif"];
 
 const orderStatuses = [
   ["pendente", "Pendente"],
@@ -159,6 +161,76 @@ async function requestJson(url: string, init?: RequestInit) {
   const data = await response.json();
   if (!response.ok) throw new Error(data.erro || "Não foi possível concluir a solicitação.");
   return data;
+}
+
+async function prepareProductImage(file: File) {
+  if (allowedProductImageTypes.includes(file.type) && file.size <= maxProductImageSize) {
+    return file;
+  }
+  if (!file.type.startsWith("image/")) {
+    throw new Error(`O arquivo "${file.name}" não é uma imagem válida.`);
+  }
+
+  let image: CanvasImageSource;
+  let imageWidth: number;
+  let imageHeight: number;
+  let bitmap: ImageBitmap | undefined;
+  let objectUrl: string | undefined;
+  try {
+    if (typeof createImageBitmap === "function") {
+      bitmap = await createImageBitmap(file);
+      image = bitmap;
+      imageWidth = bitmap.width;
+      imageHeight = bitmap.height;
+    } else {
+      const sourceUrl = URL.createObjectURL(file);
+      objectUrl = sourceUrl;
+      const element = new Image();
+      await new Promise<void>((resolve, reject) => {
+        element.onload = () => resolve();
+        element.onerror = () => reject(new Error("Unsupported image format"));
+        element.src = sourceUrl;
+      });
+      image = element;
+      imageWidth = element.naturalWidth;
+      imageHeight = element.naturalHeight;
+    }
+  } catch {
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+    throw new Error(`Não foi possível processar "${file.name}". Escolha uma imagem JPEG, PNG, WebP ou AVIF.`);
+  }
+
+  try {
+    const maxDimension = 2048;
+    let scale = Math.min(1, maxDimension / Math.max(imageWidth, imageHeight));
+    let blob: Blob | null = null;
+    while (scale >= 0.25) {
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(imageWidth * scale));
+      canvas.height = Math.max(1, Math.round(imageHeight * scale));
+      const context = canvas.getContext("2d");
+      if (!context) throw new Error("Não foi possível preparar a imagem neste dispositivo.");
+      context.fillStyle = "#fff";
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+
+      for (const quality of [0.88, 0.72, 0.56]) {
+        blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", quality));
+        if (blob && blob.size <= maxProductImageSize) break;
+      }
+      if (blob && blob.size <= maxProductImageSize) break;
+      scale *= 0.75;
+    }
+
+    if (!blob || blob.size > maxProductImageSize) {
+      throw new Error(`A imagem "${file.name}" não pôde ser reduzida para até 4 MB.`);
+    }
+    const baseName = file.name.replace(/\.[^.]+$/, "") || "imagem";
+    return new File([blob], `${baseName}.jpg`, { type: "image/jpeg", lastModified: file.lastModified });
+  } finally {
+    bitmap?.close();
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+  }
 }
 
 export default function AdminPage() {
@@ -402,15 +474,6 @@ export default function AdminPage() {
       setError("Cada produto pode ter no máximo 10 imagens.");
       return;
     }
-    const maxFileSize = 4 * 1024 * 1024;
-    const allowedTypes = ["image/jpeg", "image/png", "image/webp", "image/avif"];
-    const invalidFile = files.find((file) => !allowedTypes.includes(file.type) || file.size > maxFileSize);
-    if (invalidFile) {
-      setError(invalidFile.size > maxFileSize
-        ? `A imagem "${invalidFile.name}" excede o limite de 4 MB.`
-        : `O arquivo "${invalidFile.name}" não é JPEG, PNG, WebP ou AVIF.`);
-      return;
-    }
 
     setUploadingImages(true);
     setError("");
@@ -418,8 +481,9 @@ export default function AdminPage() {
     let uploadedCount = 0;
     try {
       for (const file of files) {
+        const preparedFile = await prepareProductImage(file);
         const body = new FormData();
-        body.set("file", file);
+        body.set("file", preparedFile);
         const data = await requestJson("/api/admin/imagens", { method: "POST", body });
         setForm((current) => ({
           ...current,
@@ -873,8 +937,9 @@ export default function AdminPage() {
                 </label>
 
                 <div className="admin-images-section">
-                  <label>Imagens do produto (URLs ou upload)</label>
-                  <input type="file" multiple accept="image/jpeg,image/png,image/webp,image/avif" onChange={uploadProductImages} disabled={uploadingImages} />
+                  <label>Imagens do produto (URLs ou fotos da galeria)</label>
+                  <input type="file" multiple accept="image/*" onChange={uploadProductImages} disabled={uploadingImages} />
+                  <p className="admin-muted">Selecione fotos da galeria. Imagens grandes e formatos do celular são convertidos automaticamente.</p>
                   {uploadingImages ? <p className="admin-muted">Enviando imagens...</p> : null}
                   <textarea rows={3} placeholder="Cole as URLs das imagens (uma por linha)" value={form.imageUrls} onChange={(e) => setForm((c) => ({ ...c, imageUrls: e.target.value }))} />
                   {form.imageUrls.trim() ? (
