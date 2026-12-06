@@ -2,7 +2,6 @@
 
 import { FormEvent, useEffect, useState } from "react";
 import Link from "next/link";
-import { getSupabaseBrowserClient } from "@/lib/supabase-browser";
 
 async function requestJson(body: object) {
   const response = await fetch("/api/cliente/recuperar-senha", {
@@ -18,51 +17,21 @@ async function requestJson(body: object) {
 
 export default function RecoverCustomerPasswordPage() {
   const [stage, setStage] = useState<"identity" | "link" | "complete">("identity");
-  const [email, setEmail] = useState("");
+  const [recoveryToken, setRecoveryToken] = useState("");
   const [recoveryReady, setRecoveryReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
   useEffect(() => {
-    let active = true;
-    let supabase;
-    try {
-      supabase = getSupabaseBrowserClient();
-    } catch (clientError) {
-      setError(clientError instanceof Error ? clientError.message : "A recuperação não está configurada.");
-      return () => { active = false; };
-    }
-
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
-      if (event === "PASSWORD_RECOVERY" && session && active) {
-        setEmail(session.user.email ?? "");
-        setRecoveryReady(true);
-        setStage("link");
-      }
-    });
-
     const fragment = new URLSearchParams(window.location.hash.slice(1));
-    if (fragment.get("type") === "recovery") {
-      void supabase.auth.getSession().then(({ data, error: sessionError }) => {
-        if (sessionError) {
-          setError("O link de recuperação é inválido ou expirou.");
-          return;
-        }
-        if (active && data.session) {
-          setEmail(data.session.user.email ?? "");
-          setRecoveryReady(true);
-          setStage("link");
-        } else if (active) {
-          setError("O link de recuperação é inválido ou expirou.");
-        }
-      });
+    const token = fragment.get("token");
+    if (token) {
+      setRecoveryToken(token);
+      setRecoveryReady(true);
+      setStage("link");
+      window.history.replaceState(null, "", window.location.pathname);
     }
-
-    return () => {
-      active = false;
-      subscription.unsubscribe();
-    };
   }, []);
 
   async function submitIdentity(event: FormEvent<HTMLFormElement>) {
@@ -78,7 +47,6 @@ export default function RecoverCustomerPasswordPage() {
         email: submittedEmail,
         cpf: formData.get("cpf"),
       });
-      setEmail(submittedEmail);
       setNotice(data.mensagem);
       setRecoveryReady(false);
       setStage("link");
@@ -96,21 +64,16 @@ export default function RecoverCustomerPasswordPage() {
     setNotice("");
     const formData = new FormData(event.currentTarget);
     try {
-      const supabase = getSupabaseBrowserClient();
-      const { error: updateError } = await supabase.auth.updateUser({
-        password: String(formData.get("password") ?? ""),
-      });
-      if (updateError) throw updateError;
-      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
-      if (sessionError || !sessionData.session) {
-        throw sessionError ?? new Error("A sessão de recuperação expirou. Solicite um novo link.");
+      const password = String(formData.get("password") ?? "");
+      if (password !== String(formData.get("confirmPassword") ?? "")) {
+        throw new Error("As senhas não correspondem.");
       }
       const data = await requestJson({
         action: "complete",
-        accessToken: sessionData.session.access_token,
+        token: recoveryToken,
+        password,
       });
-      await supabase.auth.signOut();
-      window.history.replaceState(null, "", window.location.pathname);
+      setRecoveryToken("");
       setNotice(data.mensagem);
       setStage("complete");
     } catch (resetError) {
@@ -141,15 +104,16 @@ export default function RecoverCustomerPasswordPage() {
         {stage === "link" ? (
           recoveryReady ? (
             <form className="customer-form customer-recovery-form" onSubmit={submitNewPassword}>
-              <p className="customer-intro">Defina uma nova senha para <strong>{email}</strong>.</p>
+              <p className="customer-intro">Defina uma nova senha para sua conta.</p>
               <label>Nova senha<input name="password" type="password" autoComplete="new-password" required minLength={12} maxLength={256} /><small>Use ao menos 12 caracteres.</small></label>
+              <label>Confirme a nova senha<input name="confirmPassword" type="password" autoComplete="new-password" required minLength={12} maxLength={256} /></label>
               {error ? <p className="admin-alert admin-alert-error">{error}</p> : null}
               <button className="button button-primary" disabled={busy}>{busy ? "Salvando..." : "Redefinir senha"}</button>
             </form>
           ) : (
             <div className="customer-recovery-complete">
               {notice ? <p className="admin-alert admin-alert-success">{notice}</p> : null}
-              <p className="customer-intro">Se os dados corresponderem a uma conta, enviaremos um link de recuperação para <strong>{email}</strong>. Abra o link no e-mail para definir uma nova senha.</p>
+              <p className="customer-intro">Se os dados corresponderem a uma conta, enviaremos um link de recuperação. Abra-o no e-mail para definir uma nova senha.</p>
               {error ? <p className="admin-alert admin-alert-error">{error}</p> : null}
               <button className="text-button customer-resend-button" type="button" onClick={() => { setStage("identity"); setNotice(""); setError(""); }}>Solicitar outro link</button>
             </div>

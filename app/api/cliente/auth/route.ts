@@ -10,28 +10,14 @@ import {
   normalizeCpf,
   verifyCustomerPassword,
 } from "@/lib/customer-auth";
-import { createSupabaseAdminClient, createSupabasePublicClient } from "@/lib/supabase-auth";
+import {
+  createSupabaseAdminClient,
+  createSupabasePublicClient,
+  findSupabaseAuthUserByEmail,
+} from "@/lib/supabase-auth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-
-async function findSupabaseAuthUserByEmail(
-  supabaseAdmin: ReturnType<typeof createSupabaseAdminClient>,
-  email: string,
-) {
-  const perPage = 1000;
-  let page = 1;
-
-  while (true) {
-    const { data, error } = await supabaseAdmin.auth.admin.listUsers({ page, perPage });
-    if (error) throw error;
-
-    const user = data.users.find((candidate) => candidate.email?.toLowerCase() === email);
-    if (user) return user;
-    if (page >= data.lastPage) return null;
-    page++;
-  }
-}
 
 export async function GET(request: NextRequest) {
   const customerId = await getCustomerIdFromSession(request);

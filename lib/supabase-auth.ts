@@ -29,3 +29,21 @@ export function createSupabasePublicClient() {
     auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false },
   });
 }
+
+export async function findSupabaseAuthUserByEmail(
+  supabaseAdmin: ReturnType<typeof createSupabaseAdminClient>,
+  email: string,
+) {
+  const perPage = 1000;
+  let page = 1;
+
+  while (true) {
+    const { data, error } = await supabaseAdmin.auth.admin.listUsers({ page, perPage });
+    if (error) throw error;
+
+    const user = data.users.find((candidate) => candidate.email?.toLowerCase() === email);
+    if (user) return user;
+    if (page >= data.lastPage) return null;
+    page++;
+  }
+}

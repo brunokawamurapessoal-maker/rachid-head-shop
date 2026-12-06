@@ -31,7 +31,7 @@ export function hashCustomerCpf(cpf: string) {
   return hmacPurpose("customer-cpf", cpf);
 }
 
-export function hashRecoveryKey(purpose: "email" | "ip", value: string) {
+export function hashRecoveryKey(purpose: "email" | "ip" | "token", value: string) {
   return hmacPurpose(`recovery-${purpose}`, value);
 }
 
