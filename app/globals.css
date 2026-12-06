@@ -367,6 +367,8 @@ h1, h2, h3 { font-family: var(--display); font-weight: 400; text-transform: uppe
 .admin-table th { background: var(--surface-raised); color: var(--ink); font: 400 14px var(--display); letter-spacing: .08em; text-transform: uppercase; white-space: nowrap; }
 .admin-table td { color: var(--muted); }
 .admin-table td strong { color: var(--ink); }
+.admin-table-selection { width: 52px; text-align: center; }
+.admin-table-selection input { width: 18px; height: 18px; accent-color: var(--ink); cursor: pointer; }
 .admin-table tbody tr:last-child td { border-bottom: 0; }
 .admin-table tbody tr:hover { background: rgba(47, 100, 68, .06); }
 .admin-table a { color: var(--clay-deep); text-decoration: underline; }

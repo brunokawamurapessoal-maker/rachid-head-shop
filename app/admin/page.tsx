@@ -241,6 +241,8 @@ export default function AdminPage() {
   const [password, setPassword] = useState("");
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
+  const [selectedProductIds, setSelectedProductIds] = useState<string[]>([]);
+  const [selectedCategoryIds, setSelectedCategoryIds] = useState<string[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [customerQuery, setCustomerQuery] = useState("");
@@ -420,6 +422,8 @@ export default function AdminPage() {
       await requestJson("/api/admin/auth", { method: "DELETE" });
       setAuthenticated(false);
       setProducts([]);
+      setSelectedProductIds([]);
+      setSelectedCategoryIds([]);
       setOrders([]);
       setCustomers([]);
       setCustomerCursor(null);
@@ -605,6 +609,7 @@ export default function AdminPage() {
     setNotice("");
     try {
       await requestJson(`/api/admin/produtos/${product.id}`, { method: "DELETE" });
+      setSelectedProductIds((current) => current.filter((id) => id !== product.id));
       if (editingId === product.id) {
         setFormOpen(false);
         setEditingId("");
@@ -613,6 +618,34 @@ export default function AdminPage() {
       await Promise.all([loadDashboard(), loadSales()]);
     } catch (deleteError) {
       setError(deleteError instanceof Error ? deleteError.message : "Não foi possível excluir o produto.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function deleteSelectedProducts() {
+    if (selectedProductIds.length < 2) return;
+    if (!window.confirm(`Excluir todos os ${selectedProductIds.length} produtos selecionados permanentemente? Esta ação não pode ser desfeita.`)) return;
+
+    setLoading(true);
+    setError("");
+    setNotice("");
+    try {
+      const data = await requestJson("/api/admin/produtos", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids: selectedProductIds }),
+      });
+      const deletedCount: number = data.deletedCount;
+      setSelectedProductIds([]);
+      if (editingId && selectedProductIds.includes(editingId)) {
+        setFormOpen(false);
+        setEditingId("");
+      }
+      setNotice(`${deletedCount} de ${selectedProductIds.length} produto(s) selecionado(s) excluído(s).`);
+      await Promise.all([loadDashboard(), loadSales()]);
+    } catch (deleteError) {
+      setError(deleteError instanceof Error ? deleteError.message : "Não foi possível excluir os produtos selecionados.");
     } finally {
       setLoading(false);
     }
@@ -631,6 +664,7 @@ export default function AdminPage() {
     try {
       await requestJson(`/api/admin/categorias/${category.id}`, { method: "DELETE" });
       setCategories((current) => current.filter((item) => item.id !== category.id));
+      setSelectedCategoryIds((current) => current.filter((id) => id !== category.id));
       setForm((current) => ({
         ...current,
         categoryId: current.categoryId === category.id
@@ -640,6 +674,44 @@ export default function AdminPage() {
       setNotice("Categoria excluída.");
     } catch (deleteError) {
       const message = deleteError instanceof Error ? deleteError.message : "Não foi possível excluir a categoria.";
+      await loadDashboard();
+      setError(message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function deleteSelectedCategories() {
+    if (selectedCategoryIds.length < 2) return;
+    if (categories.some((category) => selectedCategoryIds.includes(category.id) && category.productCount > 0)) {
+      setError("Remova da seleção as categorias que ainda têm produtos.");
+      return;
+    }
+    if (!window.confirm(`Excluir todas as ${selectedCategoryIds.length} categorias selecionadas permanentemente? Esta ação não pode ser desfeita.`)) return;
+
+    setLoading(true);
+    setError("");
+    setNotice("");
+    try {
+      const data = await requestJson("/api/admin/categorias", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids: selectedCategoryIds }),
+      });
+      const deletedCategoryIds = selectedCategoryIds;
+      const remainingCategories = categories.filter((category) => !deletedCategoryIds.includes(category.id));
+      const deletedCount: number = data.deletedCount;
+      setCategories(remainingCategories);
+      setSelectedCategoryIds([]);
+      setForm((current) => ({
+        ...current,
+        categoryId: deletedCategoryIds.includes(current.categoryId)
+          ? remainingCategories[0]?.id ?? ""
+          : current.categoryId,
+      }));
+      setNotice(`${deletedCount} de ${deletedCategoryIds.length} categoria(s) selecionada(s) excluída(s).`);
+    } catch (deleteError) {
+      const message = deleteError instanceof Error ? deleteError.message : "Não foi possível excluir as categorias selecionadas.";
       await loadDashboard();
       setError(message);
     } finally {
@@ -969,12 +1041,40 @@ export default function AdminPage() {
           <section className="admin-section">
             <div className="admin-toolbar">
               <button className="button button-primary" onClick={startCreate}>+ Novo produto</button>
+              {selectedProductIds.length > 1 ? (
+                <button className="button button-quiet" disabled={loading} onClick={() => void deleteSelectedProducts()}>
+                  Excluir todos ({selectedProductIds.length})
+                </button>
+              ) : null}
             </div>
 
+            <div className="admin-toolbar">
+              <strong>Categorias</strong>
+              {selectedCategoryIds.length > 1 ? (
+                <button
+                  className="button button-quiet"
+                  disabled={loading || categories.some((category) => selectedCategoryIds.includes(category.id) && category.productCount > 0)}
+                  onClick={() => void deleteSelectedCategories()}
+                  title={categories.some((category) => selectedCategoryIds.includes(category.id) && category.productCount > 0)
+                    ? "Remova da seleção as categorias que ainda têm produtos."
+                    : undefined}
+                >
+                  Excluir todos ({selectedCategoryIds.length})
+                </button>
+              ) : null}
+            </div>
             <div className="admin-table-wrapper">
               <table className="admin-table">
                 <thead>
                   <tr>
+                    <th className="admin-table-selection">
+                      <input
+                        type="checkbox"
+                        aria-label="Selecionar todas as categorias"
+                        checked={categories.length > 0 && categories.every((category) => selectedCategoryIds.includes(category.id))}
+                        onChange={(event) => setSelectedCategoryIds(event.target.checked ? categories.map((category) => category.id) : [])}
+                      />
+                    </th>
                     <th>Categoria</th>
                     <th>Produtos</th>
                     <th>Ações</th>
@@ -983,6 +1083,18 @@ export default function AdminPage() {
                 <tbody>
                   {categories.map((category) => (
                     <tr key={category.id}>
+                      <td className="admin-table-selection">
+                        <input
+                          type="checkbox"
+                          aria-label={`Selecionar categoria ${category.name}`}
+                          checked={selectedCategoryIds.includes(category.id)}
+                          onChange={(event) => setSelectedCategoryIds((current) => (
+                            event.target.checked
+                              ? [...current, category.id]
+                              : current.filter((id) => id !== category.id)
+                          ))}
+                        />
+                      </td>
                       <td><strong>{category.icon} {category.name}</strong></td>
                       <td>{category.productCount}</td>
                       <td>
@@ -1094,6 +1206,14 @@ export default function AdminPage() {
               <table className="admin-table">
                 <thead>
                   <tr>
+                    <th className="admin-table-selection">
+                      <input
+                        type="checkbox"
+                        aria-label="Selecionar todos os produtos"
+                        checked={products.length > 0 && products.every((product) => selectedProductIds.includes(product.id))}
+                        onChange={(event) => setSelectedProductIds(event.target.checked ? products.map((product) => product.id) : [])}
+                      />
+                    </th>
                     <th>Produto</th>
                     <th>Categoria</th>
                     <th>Preço</th>
@@ -1107,6 +1227,18 @@ export default function AdminPage() {
                     const catName = categories.find((c) => c.id === product.categoryId)?.name ?? product.category?.name ?? "—";
                     return (
                       <tr key={product.id} className={product.active ? "" : "row-inactive"}>
+                        <td className="admin-table-selection">
+                          <input
+                            type="checkbox"
+                            aria-label={`Selecionar produto ${product.name}`}
+                            checked={selectedProductIds.includes(product.id)}
+                            onChange={(event) => setSelectedProductIds((current) => (
+                              event.target.checked
+                                ? [...current, product.id]
+                                : current.filter((id) => id !== product.id)
+                            ))}
+                          />
+                        </td>
                         <td><strong>{product.icon} {product.name}</strong><small>{product.slug}</small></td>
                         <td>{catName}</td>
                         <td>{money(product.priceInCents)}</td>

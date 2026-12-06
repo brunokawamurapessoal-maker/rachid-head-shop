@@ -1,0 +1,290 @@
+%PDF-1.4
+%âãÏÓ
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [6 0 R 8 0 R 10 0 R 12 0 R] /Count 4 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>
+endobj
+5 0 obj
+<< /Length 3570 >>
+stream
+0.65 0.68 0.66 RG 48 38 m 547 38 l S
+0.40 0.43 0.41 rg
+BT /F1 8 Tf 1 0 0 1 48 24 Tm (Rachid Head Shop - Auditoria estAtica - 06/12/2026 - PAgina 1) Tj ET
+0.10 0.29 0.19 rg
+BT /F2 23 Tf 1 0 0 1 48 790.0 Tm (RELATÓRIO DE AUDITORIA DO SISTEMA) Tj ET
+0.16 0.20 0.18 rg
+BT /F2 12 Tf 1 0 0 1 48 750.6 Tm (Rachid Head Shop | 06 de dezembro de 2026) Tj ET
+0.36 0.40 0.37 rg
+BT /F1 10 Tf 1 0 0 1 48 723.2 Tm (Auditoria estática de código, configuração e dependências) Tj ET
+0.13 0.34 0.23 rg
+BT /F2 15 Tf 1 0 0 1 48 690.8 Tm (Resumo executivo) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 10 Tf 1 0 0 1 48 660.0 Tm (O build de produção, o typecheck e a validação do schema Prisma passaram. A auditoria) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 10 Tf 1 0 0 1 48 642.5 Tm (encontrou controles positivos no acesso administrativo, isolamento do Supabase Data API e) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 10 Tf 1 0 0 1 48 625.0 Tm (validação transacional de estoque. Foram identificados itens que exigem atenção, sobretudo uma) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 10 Tf 1 0 0 1 48 607.5 Tm (credencial secreta exposta no contexto da conversa e a impossibilidade de autenticar no banco) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 10 Tf 1 0 0 1 48 590.0 Tm (configurado para aplicar ou verificar migrações.) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 10 Tf 1 0 0 1 48 572.5 Tm (A avaliação cobre o código-fonte disponível neste workspace; não representa teste de intrusão,) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 10 Tf 1 0 0 1 48 555.0 Tm (revisão de infraestrutura de hospedagem nem auditoria direta das linhas do banco.) Tj ET
+0.13 0.34 0.23 rg
+BT /F2 15 Tf 1 0 0 1 48 537.5 Tm (Pedidos anteriores e categoria Teste) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 10 Tf 1 0 0 1 48 506.8 Tm (A migração criada adiciona Order.isTest, marca como Teste todos os pedidos que já existirem) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 10 Tf 1 0 0 1 48 489.2 Tm (quando ela for aplicada e define pedidos futuros como normais. Ela não contém exclusão de) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 10 Tf 1 0 0 1 48 471.8 Tm (pedidos. Nenhum registro foi alterado ou apagado nesta auditoria.) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 10 Tf 1 0 0 1 48 454.2 Tm (A consulta npx prisma migrate status falhou com P1000 \(credenciais do banco inválidas\).) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 10 Tf 1 0 0 1 48 436.8 Tm (Portanto, não foi possível confirmar nem aplicar a migração no banco remoto; não se deve) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 10 Tf 1 0 0 1 48 419.2 Tm (considerar os pedidos já classificados até que a migração seja aplicada e verificada.) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 10 Tf 1 0 0 1 48 401.8 Tm (Arquivo: prisma/migrations/20261206150000_order_test_category/migration.sql) Tj ET
+0.13 0.34 0.23 rg
+BT /F2 15 Tf 1 0 0 1 48 384.2 Tm (Escopo e método) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 10 Tf 1 0 0 1 48 353.5 Tm (Revisão de rotas App Router, autenticação e autorização, operações de pedidos, dados Prisma,) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 10 Tf 1 0 0 1 48 336.0 Tm (upload de imagens, integrações Supabase/SMTP, configuração Next.js e dependências de produção.) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 10 Tf 1 0 0 1 48 318.5 Tm (Também foram executados typecheck, build, validação do schema e npm audit de produção.) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 10 Tf 1 0 0 1 48 301.0 Tm (Não foram consultados valores do .env nem acessadas tabelas do banco. O arquivo .env está) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 10 Tf 1 0 0 1 48 283.5 Tm (ignorado pelo Git, mas uma chave de formato secreto foi selecionada no contexto da conversa e) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 10 Tf 1 0 0 1 48 266.0 Tm (precisa ser tratada como comprometida.) Tj ET
+endstream
+endobj
+6 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 5 0 R >>
+endobj
+7 0 obj
+<< /Length 4684 >>
+stream
+0.65 0.68 0.66 RG 48 38 m 547 38 l S
+0.40 0.43 0.41 rg
+BT /F1 8 Tf 1 0 0 1 48 24 Tm (Rachid Head Shop - Auditoria estAtica - 06/12/2026 - PAgina 2) Tj ET
+0.13 0.34 0.23 rg
+BT /F2 15 Tf 1 0 0 1 48 790.0 Tm (Achados prioritários) Tj ET
+0.13 0.30 0.22 rg
+BT /F2 11 Tf 1 0 0 1 48 759.2 Tm (CRÍTICO — Credencial secreta exposta) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 9.5 Tf 1 0 0 1 48 741.3 Tm (Uma chave Supabase de servidor apareceu selecionada no contexto da conversa. O .env não está) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 9.5 Tf 1 0 0 1 48 724.5 Tm (versionado, mas isso não desfaz a exposição fora do repositório.) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 9.5 Tf 1 0 0 1 48 707.8 Tm (Recomendação: Revogar/rotacionar a chave imediatamente no Supabase, atualizar apenas o secret) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 9.5 Tf 1 0 0 1 48 691.0 Tm (manager/ambiente de servidor e verificar logs de uso. Nunca reutilizar ou compartilhar a chave) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 9.5 Tf 1 0 0 1 48 674.2 Tm (antiga.) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 4 Tf 1 0 0 1 48 657.4 Tm () Tj ET
+0.13 0.30 0.22 rg
+BT /F2 11 Tf 1 0 0 1 48 649.6 Tm (ALTO — Migração de pedidos não aplicada/verificada) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 9.5 Tf 1 0 0 1 48 631.7 Tm (O ambiente local não autenticou no banco \(P1000\). A migração que classifica o histórico como) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 9.5 Tf 1 0 0 1 48 614.9 Tm (Teste está somente no código até que o deploy seja concluído; o estado real do banco permanece) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 9.5 Tf 1 0 0 1 48 598.1 Tm (desconhecido.) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 9.5 Tf 1 0 0 1 48 581.4 Tm (Recomendação: Corrigir DATABASE_URL/DIRECT_URL no ambiente apropriado sem colar credenciais em) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 9.5 Tf 1 0 0 1 48 564.6 Tm (chat; executar migrate status e migrate deploy; conferir contagem de pedidos antes/depois e) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 9.5 Tf 1 0 0 1 48 547.8 Tm (validar isTest=true para os registros anteriores. A migração não deve apagar pedidos.) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 4 Tf 1 0 0 1 48 531.0 Tm () Tj ET
+0.13 0.30 0.22 rg
+BT /F2 11 Tf 1 0 0 1 48 523.2 Tm (MÉDIO — Login administrativo sem limitação de tentativas) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 9.5 Tf 1 0 0 1 48 505.3 Tm (POST /api/admin/auth compara a senha de forma constante, exige comprimento mínimo e protege o) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 9.5 Tf 1 0 0 1 48 488.5 Tm (cookie, porém não há limitação de tentativas, atraso progressivo ou bloqueio visível no) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 9.5 Tf 1 0 0 1 48 471.7 Tm (código.) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 9.5 Tf 1 0 0 1 48 455.0 Tm (Recomendação: Aplicar rate limit no edge/servidor por IP e identidade, alertas para tentativas) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 9.5 Tf 1 0 0 1 48 438.2 Tm (repetidas e política de senha forte. Arquivo: app/api/admin/auth/route.ts e lib/admin-auth.ts.) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 4 Tf 1 0 0 1 48 421.4 Tm () Tj ET
+0.13 0.30 0.22 rg
+BT /F2 11 Tf 1 0 0 1 48 413.6 Tm (MÉDIO — Consulta de pedido sem autenticação) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 9.5 Tf 1 0 0 1 48 395.7 Tm (GET /api/pedido/[id] retorna status, itens, valores, cidade/UF e forma de pagamento sem) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 9.5 Tf 1 0 0 1 48 378.9 Tm (sessão. O identificador funciona como segredo portador, mas pode vazar em histórico, logs ou) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 9.5 Tf 1 0 0 1 48 362.1 Tm (compartilhamento.) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 9.5 Tf 1 0 0 1 48 345.3 Tm (Recomendação: Preferir exigir a sessão do cliente proprietário ou usar um token aleatório,) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 9.5 Tf 1 0 0 1 48 328.6 Tm (separado do ID, com escopo e validade curta. Arquivo: app/api/pedido/[id]/route.ts.) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 4 Tf 1 0 0 1 48 311.8 Tm () Tj ET
+0.13 0.30 0.22 rg
+BT /F2 11 Tf 1 0 0 1 48 304.0 Tm (MÉDIO — Sem trilha de auditoria imutável) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 9.5 Tf 1 0 0 1 48 286.0 Tm (Alterações de status/categoria e exclusões administrativas não geram eventos append-only com) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 9.5 Tf 1 0 0 1 48 269.3 Tm (ator, data, motivo e valores anterior/novo. A exclusão física de um pedido Teste também remove) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 9.5 Tf 1 0 0 1 48 252.5 Tm (seus itens relacionados.) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 9.5 Tf 1 0 0 1 48 235.7 Tm (Recomendação: Antes de depender de auditoria periódica, registrar cada ação em tabela/log) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 9.5 Tf 1 0 0 1 48 218.9 Tm (protegido e exportável; para retenção integral, preferir arquivamento/soft delete em vez de) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 9.5 Tf 1 0 0 1 48 202.2 Tm (apagar o registro auditável.) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 4 Tf 1 0 0 1 48 185.4 Tm () Tj ET
+endstream
+endobj
+8 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 7 0 R >>
+endobj
+9 0 obj
+<< /Length 5306 >>
+stream
+0.65 0.68 0.66 RG 48 38 m 547 38 l S
+0.40 0.43 0.41 rg
+BT /F1 8 Tf 1 0 0 1 48 24 Tm (Rachid Head Shop - Auditoria estAtica - 06/12/2026 - PAgina 3) Tj ET
+0.13 0.34 0.23 rg
+BT /F2 15 Tf 1 0 0 1 48 790.0 Tm (Outros riscos e controles) Tj ET
+0.13 0.30 0.22 rg
+BT /F2 11 Tf 1 0 0 1 48 759.2 Tm (BAIXO/MÉDIO — Limite de upload depende de Content-Length) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 9.5 Tf 1 0 0 1 48 741.3 Tm (O endpoint administrativo verifica Content-Length antes de request.formData\(\), mas esse) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 9.5 Tf 1 0 0 1 48 724.5 Tm (cabeçalho pode não estar disponível em todos os caminhos. O tamanho do arquivo é checado) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 9.5 Tf 1 0 0 1 48 707.8 Tm (depois da leitura do multipart.) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 9.5 Tf 1 0 0 1 48 691.0 Tm (Recomendação: Manter limite no proxy/plataforma e, se possível, limitar o corpo antes de) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 9.5 Tf 1 0 0 1 48 674.2 Tm (materializá-lo. O endpoint já exige sessão administrativa, confere assinatura) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 9.5 Tf 1 0 0 1 48 657.4 Tm (JPEG/PNG/WebP/AVIF e limita o arquivo a 4 MB. Arquivo: app/api/admin/imagens/route.ts.) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 4 Tf 1 0 0 1 48 640.7 Tm () Tj ET
+0.13 0.30 0.22 rg
+BT /F2 11 Tf 1 0 0 1 48 632.9 Tm (BAIXO — Headers de segurança não configurados no app) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 9.5 Tf 1 0 0 1 48 614.9 Tm (next.config.ts desativa o cabeçalho X-Powered-By, mas não define CSP, HSTS,) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 9.5 Tf 1 0 0 1 48 598.1 Tm (X-Content-Type-Options, frame-ancestors ou Referrer-Policy.) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 9.5 Tf 1 0 0 1 48 581.4 Tm (Recomendação: Verificar se a hospedagem injeta esses headers; caso contrário, configurá-los) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 9.5 Tf 1 0 0 1 48 564.6 Tm (com uma CSP compatível com os domínios de imagem e integrações usados.) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 4 Tf 1 0 0 1 48 547.8 Tm () Tj ET
+0.13 0.30 0.22 rg
+BT /F2 11 Tf 1 0 0 1 48 540.0 Tm (BAIXO — Lint não executável) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 9.5 Tf 1 0 0 1 48 522.1 Tm (O script npm run lint chama eslint, mas ESLint não está disponível nas dependências) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 9.5 Tf 1 0 0 1 48 505.3 Tm (instaladas; a execução anterior falhou com comando não reconhecido.) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 9.5 Tf 1 0 0 1 48 488.5 Tm (Recomendação: Adicionar/configurar ESLint como dependência de desenvolvimento e tornar lint) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 9.5 Tf 1 0 0 1 48 471.7 Tm (obrigatório no CI.) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 4 Tf 1 0 0 1 48 455.0 Tm () Tj ET
+0.13 0.34 0.23 rg
+BT /F2 15 Tf 1 0 0 1 48 447.2 Tm (Controles positivos observados) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 10 Tf 1 0 0 1 48 416.4 Tm (O schema/migração habilita RLS nas tabelas públicas e revoga privilégios de) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 10 Tf 1 0 0 1 48 398.9 Tm (anon/authenticated. A chave Supabase de servidor é consumida em módulos server-side; o browser) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 10 Tf 1 0 0 1 48 381.4 Tm (usa apenas a chave pública. Cookies de sessão são HttpOnly, têm expiração e assinatura;) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 10 Tf 1 0 0 1 48 363.9 Tm (mutações administrativas e de cliente validam origem. O checkout recalcula preço no servidor e) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 10 Tf 1 0 0 1 48 346.4 Tm (decrementa estoque com condição e transação.) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 10 Tf 1 0 0 1 48 328.9 Tm (O arquivo .env está ignorado e não está versionado no Git. npm audit --omit=dev) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 10 Tf 1 0 0 1 48 311.4 Tm (--audit-level=moderate encontrou zero vulnerabilidades conhecidas em dependências de produção.) Tj ET
+0.13 0.34 0.23 rg
+BT /F2 15 Tf 1 0 0 1 48 293.9 Tm (Validações e limitações) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 10 Tf 1 0 0 1 48 263.2 Tm (Passaram: npm run typecheck; npx next build; npx prisma validate; npm audit de produção. A) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 10 Tf 1 0 0 1 48 245.7 Tm (geração do Prisma Client encontrou EPERM ao substituir o binário do query engine no OneDrive,) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 10 Tf 1 0 0 1 48 228.2 Tm (embora typecheck e build diretos tenham concluído. O lint não está disponível. O estado do) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 10 Tf 1 0 0 1 48 210.7 Tm (banco não pôde ser consultado por falha de autenticação.) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 10 Tf 1 0 0 1 48 193.2 Tm (Esta é uma revisão estática; não foram feitos testes dinâmicos de autorização, pentest,) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 10 Tf 1 0 0 1 48 175.7 Tm (inspeção de produção, verificação de backups, configuração de SMTP/Storage, logs da hospedagem) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 10 Tf 1 0 0 1 48 158.2 Tm (ou testes de recuperação. Os resultados de dependências refletem o momento da execução.) Tj ET
+0.13 0.34 0.23 rg
+BT /F2 15 Tf 1 0 0 1 48 140.7 Tm (Prioridade recomendada) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 10 Tf 1 0 0 1 48 109.9 Tm (1. Rotacionar a credencial exposta. 2. Corrigir credenciais do banco e aplicar/verificar a) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 10 Tf 1 0 0 1 48 92.4 Tm (migração sem excluir pedidos. 3. Adicionar rate limiting ao login administrativo. 4. Proteger) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 10 Tf 1 0 0 1 48 74.9 Tm (a consulta pública de pedido. 5. Implementar trilha imutável de auditoria e retenção. 6.) Tj ET
+endstream
+endobj
+10 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 9 0 R >>
+endobj
+11 0 obj
+<< /Length 288 >>
+stream
+0.65 0.68 0.66 RG 48 38 m 547 38 l S
+0.40 0.43 0.41 rg
+BT /F1 8 Tf 1 0 0 1 48 24 Tm (Rachid Head Shop - Auditoria estAtica - 06/12/2026 - PAgina 4) Tj ET
+0.16 0.20 0.18 rg
+BT /F1 10 Tf 1 0 0 1 48 790.0 Tm (Confirmar headers e limites de upload na hospedagem; restaurar lint no CI.) Tj ET
+endstream
+endobj
+12 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 11 0 R >>
+endobj
+xref
+0 13
+0000000000 65535 f 
+0000000015 00000 n 
+0000000064 00000 n 
+0000000141 00000 n 
+0000000238 00000 n 
+0000000340 00000 n 
+0000003961 00000 n 
+0000004097 00000 n 
+0000008832 00000 n 
+0000008968 00000 n 
+0000014325 00000 n 
+0000014462 00000 n 
+0000014801 00000 n 
+trailer
+<< /Size 13 /Root 1 0 R >>
+startxref
+14939
+%%EOF
