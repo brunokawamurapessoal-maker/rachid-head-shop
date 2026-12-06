@@ -32,16 +32,42 @@ export async function PATCH(request: NextRequest) {
     return NextResponse.json({ erro: "Origem da solicitação inválida." }, { status: 403 });
   }
 
-  let body: { id?: unknown; status?: unknown };
+  let body: unknown;
   try {
     body = await request.json();
   } catch {
     return NextResponse.json({ erro: "Envie os dados do pedido em JSON válido." }, { status: 400 });
   }
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return NextResponse.json({ erro: "Pedido ou status inválido." }, { status: 400 });
+  }
+  const input = body as Record<string, unknown>;
+  const id = input.id;
+  if (typeof id !== "string") {
+    return NextResponse.json({ erro: "Pedido ou status inválido." }, { status: 400 });
+  }
+
+  if (typeof input.isTest === "boolean" && input.status === undefined) {
+    try {
+      const order = await prisma.order.update({
+        where: { id },
+        data: { isTest: input.isTest },
+        select: { id: true, isTest: true },
+      });
+      return NextResponse.json({ order });
+    } catch (error) {
+      if (error && typeof error === "object" && "code" in error && error.code === "P2025") {
+        return NextResponse.json({ erro: "Pedido não encontrado." }, { status: 404 });
+      }
+      console.error("Falha ao alterar a categoria do pedido:", error);
+      return NextResponse.json({ erro: "Não foi possível alterar a categoria do pedido." }, { status: 503 });
+    }
+  }
+
   if (
-    typeof body.id !== "string" ||
-    typeof body.status !== "string" ||
-    !orderStatuses.includes(body.status as (typeof orderStatuses)[number])
+    input.isTest !== undefined ||
+    typeof input.status !== "string" ||
+    !orderStatuses.includes(input.status as (typeof orderStatuses)[number])
   ) {
     return NextResponse.json({ erro: "Pedido ou status inválido." }, { status: 400 });
   }
@@ -49,13 +75,14 @@ export async function PATCH(request: NextRequest) {
   try {
     const order = await prisma.$transaction(async (transaction) => {
       const current = await transaction.order.findUnique({
-        where: { id: body.id as string },
+        where: { id },
         include: { items: { select: { productId: true, quantity: true, productName: true } } },
       });
       if (!current) return null;
 
-      const isCancelling = body.status === "cancelado" && current.status !== "cancelado";
-      const isRestoring = current.status === "cancelado" && body.status !== "cancelado";
+      const status = input.status as string;
+      const isCancelling = status === "cancelado" && current.status !== "cancelado";
+      const isRestoring = current.status === "cancelado" && status !== "cancelado";
       if (isCancelling && current.inventoryTracked && current.stockDeducted) {
         for (const item of current.items) {
           if (!item.productId) continue;
@@ -78,7 +105,7 @@ export async function PATCH(request: NextRequest) {
       return transaction.order.update({
         where: { id: current.id },
         data: {
-          status: body.status as string,
+          status,
           ...(isCancelling && current.inventoryTracked && current.stockDeducted ? { stockDeducted: false } : {}),
           ...(isRestoring && current.inventoryTracked ? { stockDeducted: true } : {}),
         },
@@ -96,5 +123,69 @@ export async function PATCH(request: NextRequest) {
     }
     console.error("Falha ao atualizar status do pedido:", error);
     return NextResponse.json({ erro: "Não foi possível atualizar o pedido." }, { status: 503 });
+  }
+}
+
+export async function DELETE(request: NextRequest) {
+  if (!isValidAdminSession(request)) {
+    return NextResponse.json({ erro: "Faça login para acessar esta área." }, { status: 401 });
+  }
+  if (!isSameOriginRequest(request)) {
+    return NextResponse.json({ erro: "Origem da solicitação inválida." }, { status: 403 });
+  }
+
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ erro: "Envie o identificador do pedido em JSON válido." }, { status: 400 });
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return NextResponse.json({ erro: "Identificador do pedido inválido." }, { status: 400 });
+  }
+  const input = body as Record<string, unknown>;
+  const id = input.id;
+  if (typeof id !== "string") {
+    return NextResponse.json({ erro: "Identificador do pedido inválido." }, { status: 400 });
+  }
+
+  try {
+    const outcome = await prisma.$transaction(async (transaction) => {
+      const lockedOrders = await transaction.$queryRaw<Array<{ id: string }>>`
+        SELECT "id" FROM "Order" WHERE "id" = ${id} FOR UPDATE
+      `;
+      if (lockedOrders.length === 0) return "not-found";
+
+      const order = await transaction.order.findUnique({
+        where: { id },
+        include: { items: { select: { productId: true, quantity: true } } },
+      });
+      if (!order) return "not-found";
+      if (!order.isTest) return "not-test";
+
+      if (order.inventoryTracked && order.stockDeducted) {
+        for (const item of order.items) {
+          if (!item.productId) continue;
+          await transaction.product.update({
+            where: { id: item.productId },
+            data: { stock: { increment: item.quantity } },
+          });
+        }
+      }
+
+      await transaction.order.delete({ where: { id: order.id } });
+      return "deleted";
+    });
+
+    if (outcome === "not-found") {
+      return NextResponse.json({ erro: "Pedido não encontrado." }, { status: 404 });
+    }
+    if (outcome === "not-test") {
+      return NextResponse.json({ erro: "Somente pedidos da categoria Teste podem ser excluídos." }, { status: 403 });
+    }
+    return NextResponse.json({ ok: true });
+  } catch (error) {
+    console.error("Falha ao excluir pedido de teste:", error);
+    return NextResponse.json({ erro: "Não foi possível excluir o pedido de teste." }, { status: 503 });
   }
 }

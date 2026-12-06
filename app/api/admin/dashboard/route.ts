@@ -63,7 +63,7 @@ export async function GET(request: NextRequest) {
   try {
     const [orders, productInventory] = await Promise.all([
       prisma.order.findMany({
-        where: { status: { not: "cancelado" }, createdAt: { gte: start, lt: end } },
+        where: { isTest: false, status: { not: "cancelado" }, createdAt: { gte: start, lt: end } },
         orderBy: { createdAt: "asc" },
         include: { items: { select: { productName: true, productId: true, quantity: true, unitPriceInCents: true, unitCostInCents: true } } },
       }),

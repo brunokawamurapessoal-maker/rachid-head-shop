@@ -14,7 +14,7 @@ export async function GET(request: NextRequest) {
   try {
     const purchasedProducts = await prisma.orderItem.findMany({
       where: {
-        order: { is: { customerId, status: { not: "cancelado" } } },
+        order: { is: { customerId, isTest: false, status: { not: "cancelado" } } },
         product: { is: { active: true, promotionPercent: { gt: 0 } } },
       },
       select: {

@@ -3,7 +3,7 @@
 import { ChangeEvent, FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 
-type Category = { id: string; name: string; icon: string };
+type Category = { id: string; name: string; icon: string; productCount: number };
 type Product = {
   id: string;
   name: string;
@@ -26,6 +26,7 @@ type Customer = { id: string; name: string; email: string; phone: string; create
 type Order = {
   id: string;
   status: string;
+  isTest: boolean;
   customerName: string;
   customerEmail: string;
   customerPhone: string;
@@ -254,6 +255,7 @@ export default function AdminPage() {
   const [zoneForm, setZoneForm] = useState(emptyZone);
   const [zoneFormOpen, setZoneFormOpen] = useState(false);
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
+  const [orderCategoryFilter, setOrderCategoryFilter] = useState<"all" | "regular" | "test">("all");
   const [form, setForm] = useState<ProductForm>(emptyProduct);
   const [editingId, setEditingId] = useState("");
   const [formOpen, setFormOpen] = useState(false);
@@ -567,33 +569,79 @@ export default function AdminPage() {
     setError("");
     setNotice("");
     try {
-      if (product.active) {
-        await requestJson(`/api/admin/produtos/${product.id}`, { method: "DELETE" });
-      } else {
-        await requestJson(`/api/admin/produtos/${product.id}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            name: product.name,
-            slug: product.slug,
-            description: product.description,
-            price: product.priceInCents / 100,
-            cost: product.costInCents === null ? null : product.costInCents / 100,
-            imageUrls: product.imageUrls,
-            stock: product.stock,
-            minStock: product.minStock,
-            badge: product.badge,
-            icon: product.icon,
-            categoryId: product.categoryId,
-            active: true,
-          }),
-        });
-      }
+      await requestJson(`/api/admin/produtos/${product.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: product.name,
+          slug: product.slug,
+          description: product.description,
+          price: product.priceInCents / 100,
+          cost: product.costInCents === null ? null : product.costInCents / 100,
+          imageUrls: product.imageUrls,
+          stock: product.stock,
+          minStock: product.minStock,
+          badge: product.badge,
+          icon: product.icon,
+          categoryId: product.categoryId,
+          active: !product.active,
+        }),
+      });
 
       setNotice(product.active ? "Produto desativado e removido da loja." : "Produto ativado e publicado na loja.");
       await Promise.all([loadDashboard(), loadSales()]);
     } catch (toggleError) {
       setError(toggleError instanceof Error ? toggleError.message : "Não foi possível alterar o produto.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function deleteProduct(product: Product) {
+    if (!window.confirm(`Excluir "${product.name}" permanentemente? Esta ação não pode ser desfeita.`)) return;
+
+    setLoading(true);
+    setError("");
+    setNotice("");
+    try {
+      await requestJson(`/api/admin/produtos/${product.id}`, { method: "DELETE" });
+      if (editingId === product.id) {
+        setFormOpen(false);
+        setEditingId("");
+      }
+      setNotice("Produto excluído.");
+      await Promise.all([loadDashboard(), loadSales()]);
+    } catch (deleteError) {
+      setError(deleteError instanceof Error ? deleteError.message : "Não foi possível excluir o produto.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function deleteCategory(category: Category) {
+    if (category.productCount > 0) {
+      setError("Mova ou exclua os produtos desta categoria antes de removê-la.");
+      return;
+    }
+    if (!window.confirm(`Excluir a categoria "${category.name}" permanentemente?`)) return;
+
+    setLoading(true);
+    setError("");
+    setNotice("");
+    try {
+      await requestJson(`/api/admin/categorias/${category.id}`, { method: "DELETE" });
+      setCategories((current) => current.filter((item) => item.id !== category.id));
+      setForm((current) => ({
+        ...current,
+        categoryId: current.categoryId === category.id
+          ? categories.find((item) => item.id !== category.id)?.id ?? ""
+          : current.categoryId,
+      }));
+      setNotice("Categoria excluída.");
+    } catch (deleteError) {
+      const message = deleteError instanceof Error ? deleteError.message : "Não foi possível excluir a categoria.";
+      await loadDashboard();
+      setError(message);
     } finally {
       setLoading(false);
     }
@@ -614,6 +662,51 @@ export default function AdminPage() {
       await Promise.all([loadDashboard(), loadSales()]);
     } catch (statusError) {
       setError(statusError instanceof Error ? statusError.message : "Não foi possível atualizar o pedido.");
+    }
+  }
+
+  async function updateOrderTestCategory(order: Order, isTest: boolean) {
+    const action = isTest ? "marcar este pedido como teste" : "remover a categoria de teste deste pedido";
+    if (!window.confirm(`Confirmar ${action}? ${isTest ? "Pedidos de teste podem ser excluídos permanentemente." : "O pedido ficará protegido contra exclusão."}`)) return;
+
+    setError("");
+    setNotice("");
+    try {
+      await requestJson("/api/admin/pedidos", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: order.id, isTest }),
+      });
+      setOrders((current) => current.map((item) => item.id === order.id ? { ...item, isTest } : item));
+      setSelectedOrder((current) => current?.id === order.id ? { ...current, isTest } : current);
+      setNotice(isTest ? "Pedido marcado como teste." : "Categoria de teste removida; pedido preservado.");
+      await loadSales();
+    } catch (categoryError) {
+      setError(categoryError instanceof Error ? categoryError.message : "Não foi possível alterar a categoria do pedido.");
+    }
+  }
+
+  async function deleteTestOrder(order: Order) {
+    if (!order.isTest) {
+      setError("Somente pedidos da categoria Teste podem ser excluídos.");
+      return;
+    }
+    if (!window.confirm(`Excluir o pedido de teste #${order.id.slice(-8).toUpperCase()} permanentemente? Esta ação não pode ser desfeita.`)) return;
+
+    setError("");
+    setNotice("");
+    try {
+      await requestJson("/api/admin/pedidos", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: order.id }),
+      });
+      setOrders((current) => current.filter((item) => item.id !== order.id));
+      setSelectedOrder((current) => current?.id === order.id ? null : current);
+      setNotice("Pedido de teste excluído; o estoque reservado foi restaurado quando aplicável.");
+      await loadSales();
+    } catch (deleteError) {
+      setError(deleteError instanceof Error ? deleteError.message : "Não foi possível excluir o pedido de teste.");
     }
   }
 
@@ -725,10 +818,12 @@ export default function AdminPage() {
           <span>{order.customerName}</span>
           <span>{order.city} — {order.state}</span>
           <span>{order.items.reduce((sum, item) => sum + item.quantity, 0)} itens</span>
+          <span className="admin-order-badge">{order.isTest ? "Teste" : "Pedido"}</span>
           <span className={`admin-order-badge status-${order.status}`}>{statusLabel(order.status)}</span>
         </div>
         <div className="admin-order-actions">
           <button className="button button-outline" onClick={() => setSelectedOrder(order)}>Ver detalhes</button>
+          {order.isTest ? <button className="button button-quiet" onClick={() => void deleteTestOrder(order)}>Excluir teste</button> : null}
           <label className="admin-order-status">Status
             <select value={order.status} onChange={(event) => void updateOrderStatus(order, event.target.value)}>
               {!orderStatuses.some(([value]) => value === order.status) ? <option value={order.status}>{order.status}</option> : null}
@@ -743,6 +838,10 @@ export default function AdminPage() {
   const productsForSection = section === "inventory"
     ? products.filter((product) => product.active && product.stock <= product.minStock)
     : products;
+  const visibleOrders = orders.filter((order) => (
+    orderCategoryFilter === "all" ||
+    (orderCategoryFilter === "test" ? order.isTest : !order.isTest)
+  ));
 
   if (initializing) {
     return <main className="admin-screen"><p className="admin-muted">Verificando acesso...</p></main>;
@@ -842,7 +941,7 @@ export default function AdminPage() {
             <div className="admin-metric-grid">
               <article className="admin-metric-card"><span>Receita · {sales?.periodLabel ?? "período selecionado"}</span><strong>{money(sales?.revenueInCents ?? 0)}</strong><small>Pedidos registrados, sem cancelados e sem frete</small></article>
               <article className="admin-metric-card"><span>Lucro bruto estimado</span><strong>{sales?.grossProfitInCents === null || sales?.grossProfitInCents === undefined ? "Indisponível" : money(sales.grossProfitInCents)}</strong><small>{sales?.grossMarginPercent === null || sales?.grossMarginPercent === undefined ? `${sales?.missingCostQuantity ?? 0} item(ns) sem custo cadastrado` : `Margem de ${sales.grossMarginPercent}%`}</small></article>
-              <article className="admin-metric-card"><span>Pedidos recebidos</span><strong>{sales?.orderCount ?? 0}</strong><small>{orders.filter((order) => order.status === "pendente").length} aguardando confirmação</small></article>
+              <article className="admin-metric-card"><span>Pedidos recebidos</span><strong>{sales?.orderCount ?? 0}</strong><small>{orders.filter((order) => !order.isTest && order.status === "pendente").length} aguardando confirmação</small></article>
               <article className="admin-metric-card"><span>Produtos ativos</span><strong>{sales?.activeProducts ?? products.filter((product) => product.active).length}</strong><small>{sales?.lowStock ?? 0} com estoque baixo</small></article>
             </div>
             <div className="admin-dashboard-grid">
@@ -870,6 +969,36 @@ export default function AdminPage() {
           <section className="admin-section">
             <div className="admin-toolbar">
               <button className="button button-primary" onClick={startCreate}>+ Novo produto</button>
+            </div>
+
+            <div className="admin-table-wrapper">
+              <table className="admin-table">
+                <thead>
+                  <tr>
+                    <th>Categoria</th>
+                    <th>Produtos</th>
+                    <th>Ações</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {categories.map((category) => (
+                    <tr key={category.id}>
+                      <td><strong>{category.icon} {category.name}</strong></td>
+                      <td>{category.productCount}</td>
+                      <td>
+                        <button
+                          className="button button-quiet"
+                          disabled={loading}
+                          onClick={() => void deleteCategory(category)}
+                          title={category.productCount > 0 ? "Exclua ou mova os produtos antes." : undefined}
+                        >
+                          Excluir categoria
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
 
             {formOpen ? (
@@ -986,7 +1115,8 @@ export default function AdminPage() {
                         <td>
                           <div className="admin-row-actions">
                             <button className="button button-outline" onClick={() => startEdit(product)}>Editar</button>
-                            <button className="button button-quiet" onClick={() => toggleProduct(product)}>{product.active ? "Desativar" : "Ativar"}</button>
+                            <button className="button button-quiet" disabled={loading} onClick={() => toggleProduct(product)}>{product.active ? "Desativar" : "Ativar"}</button>
+                            <button className="button button-quiet" disabled={loading} onClick={() => void deleteProduct(product)}>Excluir</button>
                           </div>
                         </td>
                       </tr>
@@ -1012,6 +1142,7 @@ export default function AdminPage() {
                   {selectedOrder.deliveryReference ? <p><strong>Referência:</strong> {selectedOrder.deliveryReference}</p> : null}
                   <p><strong>Método de Envio:</strong> {selectedOrder.shippingMethod} {selectedOrder.shippingPending ? "(Frete pendente)" : ""}</p>
                   <p><strong>Pagamento:</strong> {selectedOrder.paymentMethod} {selectedOrder.cashChangeForInCents ? `(Troco para R$ ${(selectedOrder.cashChangeForInCents / 100).toFixed(2)})` : ""}</p>
+                  <p><strong>Categoria:</strong> {selectedOrder.isTest ? "Teste" : "Pedido"}</p>
                   <p><strong>Status Atual:</strong> {statusLabel(selectedOrder.status)}</p>
                   
                   <h3>Itens do Pedido</h3>
@@ -1036,13 +1167,40 @@ export default function AdminPage() {
                       {orderStatuses.map(([val, lbl]) => <option value={val} key={val}>{lbl}</option>)}
                     </select>
                   </label>
+                  <button
+                    type="button"
+                    className="button button-outline"
+                    onClick={() => void updateOrderTestCategory(selectedOrder, !selectedOrder.isTest)}
+                  >
+                    {selectedOrder.isTest ? "Manter como pedido normal" : "Marcar como teste"}
+                  </button>
+                  {selectedOrder.isTest ? (
+                    <button type="button" className="button button-quiet" onClick={() => void deleteTestOrder(selectedOrder)}>
+                      Excluir pedido de teste
+                    </button>
+                  ) : null}
                   <button type="button" className="button button-outline" onClick={() => setSelectedOrder(null)}>Fechar</button>
                 </div>
               </div>
             ) : (
-              <div className="admin-orders-list">
-                {orders.length === 0 ? <p className="admin-muted">Nenhum pedido recebido ainda.</p> : orders.map(orderCard)}
-              </div>
+              <>
+                <div className="admin-toolbar">
+                  <label className="admin-order-status">Categoria
+                    <select value={orderCategoryFilter} onChange={(event) => setOrderCategoryFilter(event.target.value as typeof orderCategoryFilter)}>
+                      <option value="all">Todos os pedidos</option>
+                      <option value="regular">Pedidos normais</option>
+                      <option value="test">Teste</option>
+                    </select>
+                  </label>
+                </div>
+                <div className="admin-orders-list">
+                  {orders.length === 0
+                    ? <p className="admin-muted">Nenhum pedido recebido ainda.</p>
+                    : visibleOrders.length === 0
+                      ? <p className="admin-muted">Nenhum pedido nesta categoria.</p>
+                      : visibleOrders.map(orderCard)}
+                </div>
+              </>
             )}
           </section>
         ) : null}

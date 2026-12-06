@@ -19,13 +19,22 @@ export async function GET(request: NextRequest) {
 
   try {
     const [categories, products] = await Promise.all([
-      prisma.category.findMany({ orderBy: { name: "asc" } }),
+      prisma.category.findMany({
+        orderBy: { name: "asc" },
+        include: { _count: { select: { products: true } } },
+      }),
       prisma.product.findMany({
         orderBy: [{ active: "desc" }, { name: "asc" }],
         include: { category: { select: { name: true } } },
       }),
     ]);
-    return NextResponse.json({ categories, products }, { headers: { "Cache-Control": "no-store" } });
+    return NextResponse.json({
+      categories: categories.map(({ _count, ...category }) => ({
+        ...category,
+        productCount: _count.products,
+      })),
+      products,
+    }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     console.error("Falha ao carregar o painel administrativo:", error);
     return NextResponse.json({ erro: "Não foi possível carregar o painel." }, { status: 503 });

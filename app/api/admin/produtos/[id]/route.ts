@@ -54,13 +54,13 @@ export async function DELETE(
 
   const { id } = await context.params;
   try {
-    const product = await prisma.product.update({ where: { id }, data: { active: false } });
-    return NextResponse.json({ product });
+    await prisma.product.delete({ where: { id } });
+    return NextResponse.json({ ok: true });
   } catch (error) {
     if (error && typeof error === "object" && "code" in error && error.code === "P2025") {
       return NextResponse.json({ erro: "Produto não encontrado." }, { status: 404 });
     }
-    console.error("Falha ao desativar produto:", error);
-    return NextResponse.json({ erro: "Não foi possível desativar o produto." }, { status: 503 });
+    console.error("Falha ao excluir produto:", error);
+    return NextResponse.json({ erro: "Não foi possível excluir o produto." }, { status: 503 });
   }
 }

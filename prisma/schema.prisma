@@ -41,6 +41,7 @@ model Product {
 model Order {
   id                String      @id @default(cuid())
   status            String      @default("pendente")
+  isTest            Boolean     @default(false)
   customerId        String?
   customerName      String
   customerEmail     String
