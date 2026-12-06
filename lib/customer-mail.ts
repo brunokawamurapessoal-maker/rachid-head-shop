@@ -30,6 +30,7 @@ export async function sendCustomerPasswordRecoveryEmail(to: string, recoveryUrl:
     host: config.host,
     port: config.port,
     secure: config.port === 465,
+    requireTLS: config.port !== 465,
     auth: { user: config.user, pass: config.password },
     connectionTimeout: 10_000,
     greetingTimeout: 10_000,

@@ -80,7 +80,7 @@ export async function POST(request: NextRequest) {
 
         const customer = cpf ? await transaction.customer.findUnique({
           where: { email },
-          select: { id: true, cpfHash: true, authUserId: true },
+          select: { id: true, cpfHash: true },
         }) : null;
         const identityMatches = Boolean(
           customer?.cpfHash && cpf && safeHashEqual(customer.cpfHash, hashCustomerCpf(cpf)),
@@ -192,10 +192,19 @@ export async function POST(request: NextRequest) {
           if (error || !data.user) throw error ?? new Error("Supabase não retornou o usuário criado.");
           authUserId = data.user.id;
         }
-        await prisma.customer.updateMany({
+        const linked = await prisma.customer.updateMany({
           where: { id: claimed.id, authUserId: null },
           data: { authUserId, passwordHash: null },
         });
+        if (linked.count !== 1) {
+          const current = await prisma.customer.findUnique({
+            where: { id: claimed.id },
+            select: { authUserId: true },
+          });
+          if (current?.authUserId !== authUserId) {
+            throw new Error("Não foi possível vincular a conta recuperada ao Supabase.");
+          }
+        }
       }
 
       return json({ mensagem: "Senha redefinida. Entre com sua nova senha." });
