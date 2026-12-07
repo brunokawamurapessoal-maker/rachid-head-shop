@@ -5,7 +5,7 @@ import { prisma } from "@/lib/prisma";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const periodChoices = new Set([7, 15, 30, 120, 240]);
+const periodChoices = new Set([7, 15, 30, 90, 120, 240]);
 
 function parseDate(value: string | null) {
   if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
@@ -33,8 +33,10 @@ export async function GET(request: NextRequest) {
   let start: Date;
   let end: Date;
   let periodLabel: string;
+  const hasCustomRange = search.has("start") || search.has("end");
+  const allTime = !hasCustomRange && search.get("days") === "all";
 
-  if (search.has("start") || search.has("end")) {
+  if (hasCustomRange) {
     const parsedStart = parseDate(search.get("start"));
     const parsedEnd = parseDate(search.get("end"));
     if (!parsedStart || !parsedEnd || parsedEnd < parsedStart) {
@@ -48,10 +50,15 @@ export async function GET(request: NextRequest) {
     end = new Date(parsedEnd);
     end.setDate(end.getDate() + 1);
     periodLabel = `${formatDate(parsedStart)} a ${formatDate(parsedEnd)}`;
+  } else if (allTime) {
+    start = new Date(0);
+    end = new Date(today);
+    end.setUTCDate(today.getUTCDate() + 1);
+    periodLabel = "Todo o período";
   } else {
     const days = Number(search.get("days") ?? "7");
     if (!periodChoices.has(days)) {
-      return NextResponse.json({ erro: "Escolha 7, 15, 30, 120 ou 240 dias." }, { status: 400 });
+      return NextResponse.json({ erro: "Escolha 7, 15, 30, 90, 120 ou 240 dias, ou todo o período." }, { status: 400 });
     }
     start = new Date(today);
     start.setUTCDate(today.getUTCDate() - days + 1);
@@ -63,7 +70,11 @@ export async function GET(request: NextRequest) {
   try {
     const [orders, productInventory] = await Promise.all([
       prisma.order.findMany({
-        where: { isTest: false, status: { not: "cancelado" }, createdAt: { gte: start, lt: end } },
+        where: {
+          isTest: false,
+          status: { not: "cancelado" },
+          ...(!allTime ? { createdAt: { gte: start, lt: end } } : {}),
+        },
         orderBy: { createdAt: "asc" },
         include: { items: { select: { productName: true, productId: true, quantity: true, unitPriceInCents: true, unitCostInCents: true } } },
       }),
@@ -72,6 +83,12 @@ export async function GET(request: NextRequest) {
         select: { id: true, stock: true, minStock: true },
       }),
     ]);
+    if (allTime) {
+      const firstOrderDate = orders[0]?.createdAt;
+      start = firstOrderDate
+        ? new Date(Date.UTC(firstOrderDate.getUTCFullYear(), firstOrderDate.getUTCMonth(), firstOrderDate.getUTCDate()))
+        : new Date(today);
+    }
 
     const revenueInCents = orders.reduce((sum, order) => sum + order.subtotalInCents - order.discountInCents, 0);
     const itemSales = new Map<string, {
