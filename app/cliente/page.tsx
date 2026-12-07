@@ -162,14 +162,14 @@ export default function CustomerPage() {
         ...current,
         postalCode: data.postalCode,
         address: current.address || data.street,
-        neighborhood: matchingZone?.name ?? "",
+        neighborhood: matchingZone?.name ?? String(data.neighborhood ?? ""),
         city: data.city,
         state: data.state,
       }));
       setContactNeighborhood(!matchingZone);
       setNotice(matchingZone
         ? `CEP encontrado. Bairro selecionado: ${matchingZone.name}.`
-        : `CEP encontrado, mas não corresponde a nenhuma faixa de entrega cadastrada. Fale com a loja para confirmar seu bairro.`);
+        : "CEP encontrado, mas não há faixa de entrega local cadastrada. Revise ou informe seu bairro; você pode salvar o endereço e confirmar a entrega com a loja.");
     } catch (lookupError) {
       setError(lookupError instanceof Error ? lookupError.message : "Não foi possível consultar o CEP.");
     } finally {
@@ -179,10 +179,6 @@ export default function CustomerPage() {
 
   async function saveProfile(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (contactNeighborhood) {
-      setError("Fale com a loja pelo WhatsApp para confirmar seu bairro antes de salvar o endereço.");
-      return;
-    }
     setBusy(true);
     setError("");
     setNotice("");
@@ -193,6 +189,7 @@ export default function CustomerPage() {
         body: JSON.stringify(customer),
       });
       setCustomer({ ...data.customer, cpf: "" });
+      setContactNeighborhood(false);
       setNotice("Seus dados e endereço foram salvos.");
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : "Não foi possível salvar os dados.");
@@ -295,12 +292,12 @@ export default function CustomerPage() {
                 value={contactNeighborhood ? CONTACT_WHATSAPP : customer.neighborhood}
                 onChange={(event) => {
                   const value = event.target.value;
+                  setError("");
                   if (value === CONTACT_WHATSAPP) {
                     setContactNeighborhood(true);
                   } else {
                     setContactNeighborhood(false);
                     setCustomer((current) => ({ ...current, neighborhood: value }));
-                    setError("");
                   }
                 }}
               >
@@ -308,20 +305,34 @@ export default function CustomerPage() {
                 {customer.neighborhood
                   ? <option value={customer.neighborhood}>{customer.neighborhood}{addressOptions.zones.some((zone) => zone.name.toLocaleLowerCase("pt-BR") === customer.neighborhood.toLocaleLowerCase("pt-BR")) ? "" : " · endereço salvo"}</option>
                   : null}
-                <option value={CONTACT_WHATSAPP}>Meu bairro não está na lista · falar no WhatsApp</option>
+                <option value={CONTACT_WHATSAPP}>Meu bairro não está na lista · informar manualmente</option>
               </select>
-              <small>Ao buscar o CEP, selecionamos o bairro conforme as faixas cadastradas pela loja.</small>
+              <small>Se o bairro não aparecer, informe-o manualmente. A entrega pode ser confirmada com a loja depois de salvar o endereço.</small>
               {contactNeighborhood ? (
-                whatsappHref(addressOptions.whatsapp, `Olá! Meu bairro não aparece na lista de entrega. Meu nome é ${customer.name}.`) ? (
-                  <a
-                    className="customer-neighborhood-whatsapp"
-                    href={whatsappHref(addressOptions.whatsapp, `Olá! Meu bairro não aparece na lista de entrega. Meu nome é ${customer.name}.`)}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    Abrir conversa no WhatsApp
-                  </a>
-                ) : <small className="customer-neighborhood-warning">O WhatsApp da loja ainda não está configurado corretamente. Entre em contato com a loja por outro canal.</small>
+                <>
+                  <input
+                    required
+                    minLength={2}
+                    maxLength={200}
+                    aria-label="Informe seu bairro"
+                    placeholder="Digite seu bairro"
+                    value={customer.neighborhood}
+                    onChange={(event) => {
+                      setCustomer((current) => ({ ...current, neighborhood: event.target.value }));
+                      setError("");
+                    }}
+                  />
+                  {whatsappHref(addressOptions.whatsapp, `Olá! Meu bairro não aparece na lista de entrega. Meu nome é ${customer.name}.`) ? (
+                    <a
+                      className="customer-neighborhood-whatsapp"
+                      href={whatsappHref(addressOptions.whatsapp, `Olá! Meu bairro não aparece na lista de entrega. Meu nome é ${customer.name}.`)}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      Confirmar opções de entrega pelo WhatsApp
+                    </a>
+                  ) : <small className="customer-neighborhood-warning">O WhatsApp da loja não está configurado. Você ainda pode salvar o endereço e confirmar a entrega por outro canal.</small>}
+                </>
               ) : null}
             </label>
             <label>Complemento / referência<input maxLength={200} value={customer.deliveryReference} onChange={(event) => setCustomer({ ...customer, deliveryReference: event.target.value })} /></label>
