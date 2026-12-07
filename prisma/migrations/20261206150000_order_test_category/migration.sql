@@ -4,7 +4,7 @@ ALTER TABLE "Order"
   ADD COLUMN "isTest" BOOLEAN;
 
 UPDATE "Order"
-SET "isTest" = TRUE;
+SET "isTest" = FALSE;
 
 ALTER TABLE "Order"
   ALTER COLUMN "isTest" SET DEFAULT FALSE,
