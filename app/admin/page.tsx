@@ -418,8 +418,19 @@ export default function AdminPage() {
   }, [authenticated, customerQuery, loadCustomers, section]);
 
   useEffect(() => {
-    if (formOpen) productFormRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-  }, [formOpen, editingId]);
+    if (!formOpen) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    productFormRef.current?.querySelector<HTMLInputElement>("input:not([type='checkbox'])")?.focus({ preventScroll: true });
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setFormOpen(false);
+    };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [formOpen]);
 
   async function login(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -1165,9 +1176,22 @@ export default function AdminPage() {
             </div>
 
             {formOpen ? (
-              <form className="admin-form" onSubmit={saveProduct} ref={productFormRef}>
+              <div
+                className="admin-form-modal-backdrop"
+                onMouseDown={(event) => {
+                  if (event.target === event.currentTarget) setFormOpen(false);
+                }}
+              >
+              <form
+                className="admin-form admin-product-dialog"
+                onSubmit={saveProduct}
+                ref={productFormRef}
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="admin-product-form-title"
+              >
                 <div className="admin-form-header">
-                  <h2>{editingId ? "Editar produto" : "Novo produto"}</h2>
+                  <h2 id="admin-product-form-title">{editingId ? "Editar produto" : "Novo produto"}</h2>
                   <button type="button" className="button button-quiet" onClick={() => setFormOpen(false)}>Fechar</button>
                 </div>
                 <div className="admin-form-grid">
@@ -1251,6 +1275,7 @@ export default function AdminPage() {
                   <button type="button" className="button button-outline" onClick={() => setFormOpen(false)}>Cancelar</button>
                 </div>
               </form>
+              </div>
             ) : null}
 
             <div className="admin-table-wrapper">
@@ -1603,7 +1628,7 @@ export default function AdminPage() {
 
         {section === "company" ? (
           <section className="admin-section">
-            <form className="admin-form" onSubmit={saveCompany}>
+            <form className="admin-form admin-company-form" onSubmit={saveCompany}>
               <h2>Configurações da Loja e Dados da Empresa</h2>
               <div className="admin-form-grid">
                 <label>Nome Fantasia
