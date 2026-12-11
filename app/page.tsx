@@ -15,6 +15,7 @@ type Product = {
   originalPrice: number;
   promotionPercent: number;
   images: string[];
+  stock: number;
   inStock: boolean;
   badge: string;
   icon: string;
@@ -186,7 +187,9 @@ export default function Home() {
 
   const cartItems = cart.flatMap((item) => {
     const product = products.find((entry) => entry.id === item.id);
-    return product ? [{ ...product, quantity: item.quantity }] : [];
+    return product && product.stock > 0
+      ? [{ ...product, quantity: Math.min(item.quantity, product.stock) }]
+      : [];
   });
   const itemCount = cartItems.reduce((sum, item) => sum + item.quantity, 0);
   const subtotal = cartItems.reduce((sum, item) => sum + item.price * item.quantity, 0);
@@ -199,14 +202,22 @@ export default function Home() {
       setToast("Este produto está sem estoque.");
       return false;
     }
+    const alreadyInCart = cart.find((item) => item.id === product.id)?.quantity ?? 0;
+    const quantityToAdd = Math.min(quantity, product.stock - alreadyInCart);
+    if (quantityToAdd <= 0) {
+      setToast(`Você já adicionou todo o estoque disponível de ${product.name}.`);
+      return false;
+    }
     setCart((current) => {
       const item = current.find((entry) => entry.id === product.id);
       if (item) {
-        return current.map((entry) => entry.id === product.id ? { ...entry, quantity: entry.quantity + quantity } : entry);
+        return current.map((entry) => entry.id === product.id ? { ...entry, quantity: entry.quantity + quantityToAdd } : entry);
       }
-      return [...current, { id: product.id, quantity }];
+      return [...current, { id: product.id, quantity: quantityToAdd }];
     });
-    setToast(`${quantity} unidade(s) de ${product.name} adicionada(s) ao carrinho.`);
+    setToast(quantityToAdd < quantity
+      ? `Só há ${product.stock} unidade(s) de ${product.name} disponível(is).`
+      : `${quantityToAdd} unidade(s) de ${product.name} adicionada(s) ao carrinho.`);
     return true;
   }
 
@@ -217,9 +228,11 @@ export default function Home() {
   }
 
   function setProductQuantity(productId: string, value: number) {
+    const product = products.find((entry) => entry.id === productId);
+    if (!product) return;
     setCardQuantities((current) => ({
       ...current,
-      [productId]: Math.max(1, value),
+      [productId]: Math.min(product.stock, Math.max(1, value)),
     }));
   }
 
@@ -244,7 +257,7 @@ export default function Home() {
             <div className="quantity-control product-quantity" aria-label={`Quantidade de ${product.name}`}>
               <button type="button" onClick={() => setProductQuantity(product.id, (cardQuantities[product.id] ?? 1) - 1)} disabled={!product.inStock || (cardQuantities[product.id] ?? 1) <= 1} aria-label={`Diminuir quantidade de ${product.name}`}>−</button>
               <span>{cardQuantities[product.id] ?? 1}</span>
-              <button type="button" onClick={() => setProductQuantity(product.id, (cardQuantities[product.id] ?? 1) + 1)} disabled={!product.inStock} aria-label={`Aumentar quantidade de ${product.name}`}>+</button>
+              <button type="button" onClick={() => setProductQuantity(product.id, (cardQuantities[product.id] ?? 1) + 1)} disabled={!product.inStock || (cardQuantities[product.id] ?? 1) >= product.stock} aria-label={`Aumentar quantidade de ${product.name}`}>+</button>
             </div>
             <button className="add-button" onClick={() => addToCart(product, cardQuantities[product.id] ?? 1)} disabled={!product.inStock}>Adicionar</button>
           </div>
@@ -261,6 +274,11 @@ export default function Home() {
     const product = products.find((entry) => entry.id === productId);
     if (product && !product.inStock) {
       setToast("Este produto está sem estoque.");
+      return;
+    }
+    if (product && quantity > product.stock) {
+      setCart((current) => current.map((entry) => entry.id === productId ? { ...entry, quantity: product.stock } : entry));
+      setToast(`Só há ${product.stock} unidade(s) de ${product.name} disponível(is).`);
       return;
     }
     setCart((current) => current.map((entry) => entry.id === productId ? { ...entry, quantity } : entry));
@@ -553,7 +571,7 @@ export default function Home() {
               <div className="quantity-control" aria-label={`Quantidade de ${selectedProduct.name}`}>
                 <button type="button" onClick={() => setDetailQuantity((current) => Math.max(1, current - 1))} disabled={detailQuantity <= 1} aria-label="Diminuir quantidade">−</button>
                 <span>{detailQuantity}</span>
-                <button type="button" onClick={() => setDetailQuantity((current) => current + 1)} disabled={!selectedProduct.inStock} aria-label="Aumentar quantidade">+</button>
+                <button type="button" onClick={() => setDetailQuantity((current) => Math.min(selectedProduct.stock, current + 1))} disabled={!selectedProduct.inStock || detailQuantity >= selectedProduct.stock} aria-label="Aumentar quantidade">+</button>
               </div>
               <button className="button button-primary" onClick={() => { if (addToCart(selectedProduct, detailQuantity)) setSelectedProduct(null); }} disabled={!selectedProduct.inStock}>Adicionar ao carrinho</button>
             </div>
@@ -563,7 +581,7 @@ export default function Home() {
 
       {cartOpen ? <div className="drawer-backdrop" onClick={() => setCartOpen(false)} role="presentation"><aside className="cart-drawer" onClick={(event) => event.stopPropagation()} aria-label="Carrinho de compras">
         <div className="drawer-heading"><div><span className="eyebrow">SUA SELEÇÃO</span><h2>Carrinho <small>({itemCount})</small></h2></div><button className="close-button" onClick={() => setCartOpen(false)} aria-label="Fechar carrinho">×</button></div>
-        <div className="drawer-items">{cartItems.length ? cartItems.map((item) => <div className="drawer-item" key={item.id}><span className="drawer-item-icon">{item.icon}</span><div className="drawer-item-info"><strong>{item.name}</strong><small>{money(item.price)} cada</small><div className="quantity-control"><button onClick={() => updateQuantity(item.id, item.quantity - 1)} aria-label="Diminuir quantidade">−</button><span>{item.quantity}</span><button onClick={() => updateQuantity(item.id, item.quantity + 1)} aria-label="Aumentar quantidade">+</button></div></div><button className="remove-item" onClick={() => updateQuantity(item.id, 0)} aria-label={`Remover ${item.name}`}>×</button></div>) : <div className="cart-empty"><span>✳</span><p>Seu carrinho ainda está vazio.</p><button className="text-button" onClick={() => setCartOpen(false)}>Voltar ao catálogo</button></div>}</div>
+        <div className="drawer-items">{cartItems.length ? cartItems.map((item) => <div className="drawer-item" key={item.id}><span className="drawer-item-icon">{item.icon}</span><div className="drawer-item-info"><strong>{item.name}</strong><small>{money(item.price)} cada</small><div className="quantity-control"><button onClick={() => updateQuantity(item.id, item.quantity - 1)} aria-label="Diminuir quantidade">−</button><span>{item.quantity}</span><button onClick={() => updateQuantity(item.id, item.quantity + 1)} disabled={item.quantity >= item.stock} aria-label="Aumentar quantidade">+</button></div></div><button className="remove-item" onClick={() => updateQuantity(item.id, 0)} aria-label={`Remover ${item.name}`}>×</button></div>) : <div className="cart-empty"><span>✳</span><p>Seu carrinho ainda está vazio.</p><button className="text-button" onClick={() => setCartOpen(false)}>Voltar ao catálogo</button></div>}</div>
         <div className="drawer-footer"><div className="drawer-subtotal"><span>Subtotal</span><strong>{money(subtotal)}</strong></div><p>O frete é calculado pelo CEP no checkout.</p><button className="button button-primary" onClick={beginCheckout} disabled={!cartItems.length}>Continuar para checkout <span>↗</span></button></div>
       </aside></div> : null}
 

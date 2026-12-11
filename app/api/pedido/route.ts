@@ -46,9 +46,8 @@ export async function POST(request: NextRequest) {
   const requestedItems: Array<{ id?: unknown; quantidade?: unknown }> = body.itens;
   if (requestedItems.some((item) =>
     typeof item.id !== "string" ||
-    !Number.isInteger(item.quantidade) ||
-    Number(item.quantidade) < 1 ||
-    Number(item.quantidade) > 20
+    !Number.isSafeInteger(item.quantidade) ||
+    Number(item.quantidade) < 1
   )) {
     return NextResponse.json({ erro: "Um ou mais itens do pedido são inválidos." }, { status: 400 });
   }

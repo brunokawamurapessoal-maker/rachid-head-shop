@@ -37,6 +37,7 @@ export async function GET() {
       })),
       products: products.map(({ priceInCents, imageUrls, promotionPercent, stock, ...product }) => ({
         ...product,
+        stock,
         inStock: stock > 0,
         price: Math.max(1, Math.round(priceInCents * (100 - promotionPercent) / 100)) / 100,
         originalPrice: priceInCents / 100,

@@ -303,6 +303,19 @@ export default function AdminPage() {
     }
   }, []);
 
+  const refreshAlerts = useCallback(async () => {
+    try {
+      const [productsData, ordersData] = await Promise.all([
+        requestJson("/api/admin/produtos"),
+        requestJson("/api/admin/pedidos"),
+      ]);
+      setProducts(productsData.products);
+      setOrders(ordersData.orders);
+    } catch (refreshError) {
+      setError(refreshError instanceof Error ? refreshError.message : "Não foi possível atualizar as notificações.");
+    }
+  }, []);
+
   const loadSales = useCallback(async () => {
     try {
       setSales(await requestJson(`/api/admin/dashboard?${salesQuery}`));
@@ -386,6 +399,19 @@ export default function AdminPage() {
   useEffect(() => {
     if (authenticated) void loadSales();
   }, [authenticated, loadSales]);
+
+  useEffect(() => {
+    if (!authenticated) return;
+    const refreshVisibleAlerts = () => {
+      if (document.visibilityState === "visible") void refreshAlerts();
+    };
+    const interval = window.setInterval(refreshVisibleAlerts, 30_000);
+    document.addEventListener("visibilitychange", refreshVisibleAlerts);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", refreshVisibleAlerts);
+    };
+  }, [authenticated, refreshAlerts]);
 
   useEffect(() => {
     if (authenticated && section === "customers") void loadCustomers(customerQuery);
@@ -907,9 +933,9 @@ export default function AdminPage() {
     );
   }
 
-  const productsForSection = section === "inventory"
-    ? products.filter((product) => product.active && product.stock <= product.minStock)
-    : products;
+  const shoppingListProducts = products.filter((product) => product.active && product.stock <= product.minStock);
+  const productsForSection = section === "inventory" ? shoppingListProducts : products;
+  const pendingOrders = orders.filter((order) => !order.isTest && order.status === "pendente");
   const visibleOrders = orders.filter((order) => (
     orderCategoryFilter === "all" ||
     (orderCategoryFilter === "test" ? order.isTest : !order.isTest)
@@ -973,7 +999,7 @@ export default function AdminPage() {
             ["orders", "▤", "Pedidos"],
             ["customers", "♙", "Clientes"],
             ["products", "◈", "Produtos"],
-            ["inventory", "▦", "Estoque"],
+            ["inventory", "▦", "Lista de compras"],
             ["delivery", "⌖", "Entregas"],
             ["revenue", "↗", "Receita"],
             ["company", "⚙", "Dados da empresa"],
@@ -984,7 +1010,8 @@ export default function AdminPage() {
               onClick={() => { setSection(id); setFormOpen(false); setError(""); setNotice(""); }}
             >
               <span aria-hidden="true">{icon}</span>{label}
-              {id === "orders" ? <small>{orders.length}</small> : null}
+              {id === "orders" && pendingOrders.length > 0 ? <small>{pendingOrders.length}</small> : null}
+              {id === "inventory" && shoppingListProducts.length > 0 ? <small>{shoppingListProducts.length}</small> : null}
             </button>
           ))}
           <div className="admin-sidebar-footer"><span className="admin-sidebar-dot" /> Loja online</div>
@@ -995,7 +1022,7 @@ export default function AdminPage() {
             <div><span className="eyebrow">PAINEL DA LOJA</span><h1>{({
               dashboard: "Visão geral",
               products: "Produtos",
-              inventory: "Estoque",
+              inventory: "Lista de compras",
               orders: "Pedidos",
               customers: "Clientes",
               delivery: "Entregas",
@@ -1016,6 +1043,30 @@ export default function AdminPage() {
               <article className="admin-metric-card"><span>Pedidos recebidos</span><strong>{sales?.orderCount ?? 0}</strong><small>{orders.filter((order) => !order.isTest && order.status === "pendente").length} aguardando confirmação</small></article>
               <article className="admin-metric-card"><span>Produtos ativos</span><strong>{sales?.activeProducts ?? products.filter((product) => product.active).length}</strong><small>{sales?.lowStock ?? 0} com estoque baixo</small></article>
             </div>
+            <section className="admin-panel admin-notification-panel" aria-label="Notificações" aria-live="polite">
+              <div className="admin-panel-heading">
+                <div><h2>Notificações</h2><p>Pedidos novos e produtos que precisam de reposição.</p></div>
+              </div>
+              <div className="admin-notification-list">
+                {pendingOrders.length > 0 ? (
+                  <button type="button" className="admin-notification-link" onClick={() => setSection("orders")}>
+                    <span aria-hidden="true">●</span>
+                    <div><strong>{pendingOrders.length} pedido(s) aguardando confirmação</strong><small>Ver pedidos recebidos</small></div>
+                    <b aria-hidden="true">→</b>
+                  </button>
+                ) : null}
+                {shoppingListProducts.length > 0 ? (
+                  <button type="button" className="admin-notification-link" onClick={() => setSection("inventory")}>
+                    <span aria-hidden="true">▦</span>
+                    <div><strong>{shoppingListProducts.length} produto(s) na lista de compras</strong><small>Estoque no mínimo configurado ou abaixo</small></div>
+                    <b aria-hidden="true">→</b>
+                  </button>
+                ) : null}
+                {pendingOrders.length === 0 && shoppingListProducts.length === 0 ? (
+                  <p className="admin-muted">Nenhuma notificação no momento.</p>
+                ) : null}
+              </div>
+            </section>
             <div className="admin-dashboard-grid">
               <section className="admin-panel">
                 <div className="admin-panel-heading"><div><h2>Vendas · {sales?.periodLabel ?? "período selecionado"}</h2><p>Pedidos registrados, sem cancelados; valores sem frete.</p></div><button className="text-button" onClick={() => setSection("revenue")}>Ver receita →</button></div>
@@ -1382,8 +1433,14 @@ export default function AdminPage() {
         ) : null}
 
         {section === "inventory" ? (
-          <section className="admin-section">
-            <p className="admin-muted">Produtos ativos com estoque igual ou abaixo do mínimo configurado.</p>
+          <section className="admin-section admin-shopping-list-section">
+            <div className="admin-section-heading">
+              <div className="admin-shopping-list-heading"><h2>Lista de compras</h2><p>Produtos ativos com estoque no mínimo configurado ou abaixo.</p></div>
+              <div className="admin-shopping-list-actions">
+                <button className="button button-outline" onClick={() => window.print()}>Exportar PDF</button>
+                <small>Na janela de impressão, escolha “Salvar como PDF”.</small>
+              </div>
+            </div>
             <div className="admin-table-wrapper">
               <table className="admin-table">
                 <thead>
