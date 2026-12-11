@@ -58,7 +58,6 @@ export async function POST(request: NextRequest) {
 
   const email = body.email.trim().toLowerCase();
   try {
-    const supabaseAdmin = createSupabaseAdminClient();
     let customer;
     if (body.action === "register") {
       if (typeof body.name !== "string" || body.name.trim().length < 2 || body.name.length > 120) {
@@ -71,6 +70,7 @@ export async function POST(request: NextRequest) {
       if (!cpf) {
         return NextResponse.json({ erro: "Informe um CPF válido." }, { status: 400 });
       }
+      const supabaseAdmin = createSupabaseAdminClient();
       const { data: authUser, error: createAuthError } = await supabaseAdmin.auth.admin.createUser({
         email,
         password: body.password,
@@ -99,10 +99,16 @@ export async function POST(request: NextRequest) {
         throw createCustomerError;
       }
     } else {
-      const { data: signIn } = await createSupabasePublicClient().auth.signInWithPassword({
+      const { data: signIn, error: signInError } = await createSupabasePublicClient().auth.signInWithPassword({
         email,
         password: body.password,
       });
+      if (signInError && (
+        signInError.status === 0 ||
+        (signInError.status !== undefined && signInError.status >= 429)
+      )) {
+        throw signInError;
+      }
       let existing = await prisma.customer.findUnique({ where: { email } });
       if (signIn.user) {
         if (!existing) {
@@ -127,6 +133,7 @@ export async function POST(request: NextRequest) {
 
         let migratedAuthUserId: string;
         try {
+          const supabaseAdmin = createSupabaseAdminClient();
           const { data: migratedUser, error: migrationError } = await supabaseAdmin.auth.admin.createUser({
             email,
             password: body.password,
