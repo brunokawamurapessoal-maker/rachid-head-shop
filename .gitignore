@@ -11,3 +11,4 @@ prisma/*.db-journal
 *.log
 .DS_Store
 Thumbs.db
+.correios-tests/

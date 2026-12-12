@@ -12,7 +12,8 @@
     "db:generate": "prisma generate",
     "db:deploy": "prisma migrate deploy",
     "db:seed": "prisma db seed",
-    "db:studio": "prisma studio"
+    "db:studio": "prisma studio",
+    "test": "tsc lib/cep.ts lib/correios.ts lib/shipping-shared.ts lib/zonas-entrega.ts lib/bairros-fortaleza.ts lib/frete-distancia.ts tests/correios.test.ts tests/zonas-entrega.test.ts tests/frete-distancia.test.ts --outDir .correios-tests --module commonjs --target es2022 --moduleResolution node --esModuleInterop --skipLibCheck --strict && node --test .correios-tests/tests/correios.test.js .correios-tests/tests/zonas-entrega.test.js .correios-tests/tests/frete-distancia.test.js"
   },
   "dependencies": {
     "@prisma/client": "^5.22.0",
@@ -30,6 +31,8 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "autoprefixer": "^10.4.20",
+    "eslint": "^9.39.5",
+    "eslint-config-next": "^16.4.5",
     "postcss": "^8.4.49",
     "prisma": "^5.22.0",
     "tailwindcss": "^3.4.15",

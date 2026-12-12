@@ -9,8 +9,8 @@ export async function GET() {
     const [zones, settings] = await Promise.all([
       prisma.deliveryZone.findMany({
         where: { active: true },
-        select: { name: true, postalCodeStart: true, postalCodeEnd: true },
-        orderBy: [{ postalCodeStart: "asc" }, { postalCodeEnd: "asc" }],
+        select: { name: true, neighborhood: true },
+        orderBy: [{ name: "asc" }],
       }),
       prisma.storeSettings.findUnique({
         where: { id: "main" },
@@ -19,7 +19,7 @@ export async function GET() {
     ]);
 
     return NextResponse.json({
-      zones: zones.map((zone) => ({ ...zone, name: zone.name.trim() })),
+      zones: zones.map((zone: { name: string; neighborhood: string | null }) => ({ ...zone, name: zone.name.trim() })),
       store: {
         city: settings?.city || "Fortaleza",
         state: settings?.state || "CE",

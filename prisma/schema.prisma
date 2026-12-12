@@ -97,6 +97,22 @@ model StoreSettings {
   city          String   @default("Fortaleza")
   state         String   @default("CE")
   instagram     String   @default("")
+  /// Cálculo automático do frete local por distância (admin → Entregas).
+  /// Desligado por padrão: sem ativar, vale o valor manual de cada bairro.
+  deliveryFormulaEnabled      Boolean @default(false)
+  /// Endereço/CEP de origem do cálculo (loja). Nulo = padrão do código
+  /// (Rua Dr. Gilberto Studart, 2326, CEP 60191-365).
+  deliveryOriginAddress       String?
+  deliveryOriginPostalCode    String?
+  /// Consumo do veículo (km/L) e preço do combustível (centavos/L):
+  /// base da fórmula. Nulos até o Bruno preencher no admin.
+  vehicleConsumptionKmPerLiter Float?
+  fuelPriceInCents            Int?
+  deliveryRoundTrip           Boolean @default(true)
+  deliveryFixedFeeInCents     Int     @default(0)
+  deliveryMarginPercent       Float   @default(0)
+  deliveryMinimumFeeInCents   Int     @default(0)
+  deliveryRoundingInCents     Int     @default(50)
   updatedAt     DateTime @updatedAt
 }
 
@@ -140,14 +156,20 @@ model CustomerRecoveryRequest {
 }
 
 model DeliveryZone {
-  id           String   @id @default(cuid())
-  name         String
-  postalCodeStart String
-  postalCodeEnd   String
-  priceInCents Int
-  active       Boolean  @default(true)
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  id              String   @id @default(cuid())
+  name            String
+  /// Bairro normalizado (sem acento/caixa) para casar com o bairro que o CEP
+  /// retorna. Nulo nas zonas legadas por faixa de CEP.
+  neighborhood    String?
+  /// Legado: faixa de CEP das zonas antigas. Novas zonas são por bairro e
+  /// gravam estes campos como nulos; a faixa antiga segue como fallback.
+  postalCodeStart String?
+  postalCodeEnd   String?
+  priceInCents    Int
+  active          Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
 
+  @@index([active, neighborhood])
   @@index([active, postalCodeStart, postalCodeEnd])
 }
