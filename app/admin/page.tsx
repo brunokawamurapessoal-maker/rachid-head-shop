@@ -3,13 +3,8 @@
 import { ChangeEvent, FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { rotuloMetodoEnvio } from "@/lib/shipping-shared";
-import {
-  buracosDeCobertura,
-  coberturaPercentual,
-  detectarConflitos,
-  formatarCep,
-  FORTALEZA_CEP,
-} from "@/lib/zonas-entrega";
+import { BAIRROS_FORTALEZA } from "@/lib/bairros-fortaleza";
+import { ORIGEM_ENTREGA_PADRAO, calcularFrete } from "@/lib/frete-distancia";
 
 type Category = { id: string; name: string; icon: string; productCount: number };
 type Product = {
@@ -92,12 +87,25 @@ type StoreSettings = {
   city: string;
   state: string;
   instagram: string;
+  // Cálculo automático do frete por distância (Entregas).
+  deliveryFormulaEnabled?: boolean;
+  deliveryOriginAddress?: string | null;
+  deliveryOriginPostalCode?: string | null;
+  vehicleConsumptionKmPerLiter?: number | null;
+  fuelPriceInCents?: number | null;
+  deliveryRoundTrip?: boolean;
+  deliveryFixedFeeInCents?: number;
+  deliveryMarginPercent?: number;
+  deliveryMinimumFeeInCents?: number;
+  deliveryRoundingInCents?: number;
 };
 type DeliveryZone = {
   id: string;
   name: string;
-  postalCodeStart: string;
-  postalCodeEnd: string;
+  neighborhood: string | null;
+  // Legado: faixa de CEP das zonas antigas (fallback na cotação).
+  postalCodeStart: string | null;
+  postalCodeEnd: string | null;
   priceInCents: number;
   active: boolean;
 };
@@ -143,8 +151,18 @@ const emptySettings: StoreSettings = {
   city: "Fortaleza",
   state: "CE",
   instagram: "",
+  deliveryFormulaEnabled: false,
+  deliveryOriginAddress: ORIGEM_ENTREGA_PADRAO.address,
+  deliveryOriginPostalCode: "60191-365",
+  vehicleConsumptionKmPerLiter: null,
+  fuelPriceInCents: null,
+  deliveryRoundTrip: true,
+  deliveryFixedFeeInCents: 0,
+  deliveryMarginPercent: 0,
+  deliveryMinimumFeeInCents: 0,
+  deliveryRoundingInCents: 50,
 };
-const emptyZone = { id: "", name: "", postalCodeStart: "", postalCodeEnd: "", price: "", active: true };
+const emptyZone = { id: "", name: "", price: "", active: true };
 const maxProductImageSize = 4 * 1024 * 1024;
 const allowedProductImageTypes = ["image/jpeg", "image/png", "image/webp", "image/avif"];
 
@@ -264,6 +282,9 @@ export default function AdminPage() {
   const [deliveryZones, setDeliveryZones] = useState<DeliveryZone[]>([]);
   const [zoneForm, setZoneForm] = useState(emptyZone);
   const [zoneFormOpen, setZoneFormOpen] = useState(false);
+  const [bulkNeighborhoods, setBulkNeighborhoods] = useState("");
+  const [bulkPrice, setBulkPrice] = useState("");
+  const [exemploDistanciaKm, setExemploDistanciaKm] = useState("10");
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
   const [orderCategoryFilter, setOrderCategoryFilter] = useState<"all" | "regular" | "test">("all");
   const [form, setForm] = useState<ProductForm>(emptyProduct);
@@ -847,6 +868,34 @@ export default function AdminPage() {
     }
   }
 
+  async function saveDeliveryFormula() {
+    if (settings.deliveryFormulaEnabled &&
+      (!settings.vehicleConsumptionKmPerLiter || !settings.fuelPriceInCents)) {
+      setError("Para ativar o cálculo automático, preencha o consumo do veículo (km/L) e o preço do combustível (R$/L).");
+      return;
+    }
+    setLoading(true);
+    setError("");
+    setNotice("");
+    try {
+      const data = await requestJson("/api/admin/empresa", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...settings,
+          deliveryOriginAddress: settings.deliveryOriginAddress || ORIGEM_ENTREGA_PADRAO.address,
+          deliveryOriginPostalCode: settings.deliveryOriginPostalCode || "60191-365",
+        }),
+      });
+      setSettings(data.settings);
+      setNotice("Cálculo do frete salvo.");
+    } catch (saveError) {
+      setError(saveError instanceof Error ? saveError.message : "Não foi possível salvar o cálculo do frete.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
   function startZoneEdit(zone?: DeliveryZone) {
     setZoneFormOpen(true);
     setError("");
@@ -854,8 +903,6 @@ export default function AdminPage() {
     setZoneForm(zone ? {
       id: zone.id,
       name: zone.name,
-      postalCodeStart: zone.postalCodeStart,
-      postalCodeEnd: zone.postalCodeEnd,
       price: (zone.priceInCents / 100).toFixed(2),
       active: zone.active,
     } : { ...emptyZone });
@@ -870,8 +917,6 @@ export default function AdminPage() {
       id: zoneForm.id || undefined,
       zone: {
         name: zoneForm.name,
-        postalCodeStart: zoneForm.postalCodeStart,
-        postalCodeEnd: zoneForm.postalCodeEnd,
         price: Number(zoneForm.price.replace(",", ".")),
         active: zoneForm.active,
       },
@@ -883,10 +928,10 @@ export default function AdminPage() {
         body: JSON.stringify(zoneForm.id ? body : body.zone),
       });
       setZoneFormOpen(false);
-      setNotice(zoneForm.id ? "Faixa de CEP atualizada." : "Faixa de CEP cadastrada.");
+      setNotice(zoneForm.id ? "Bairro atualizado." : "Bairro cadastrado.");
       await loadDashboard();
     } catch (zoneError) {
-      setError(zoneError instanceof Error ? zoneError.message : "Não foi possível salvar a faixa de entrega.");
+      setError(zoneError instanceof Error ? zoneError.message : "Não foi possível salvar o bairro de entrega.");
     } finally {
       setLoading(false);
     }
@@ -904,20 +949,59 @@ export default function AdminPage() {
           id: zone.id,
           zone: {
             name: zone.name,
-            postalCodeStart: zone.postalCodeStart,
-            postalCodeEnd: zone.postalCodeEnd,
             price: zone.priceInCents / 100,
             active: !zone.active,
           },
         }),
       });
-      setNotice(zone.active ? "Faixa desativada." : "Faixa ativada.");
+      setNotice(zone.active ? "Bairro desativado." : "Bairro ativado.");
       await loadDashboard();
     } catch (zoneError) {
-      setError(zoneError instanceof Error ? zoneError.message : "Não foi possível atualizar a faixa.");
+      setError(zoneError instanceof Error ? zoneError.message : "Não foi possível atualizar o bairro.");
     } finally {
       setLoading(false);
     }
+  }
+
+  async function saveBulkNeighborhoods(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const names = [...new Set(
+      bulkNeighborhoods.split(/\r?\n/).map((line) => line.trim()).filter(Boolean),
+    )];
+    const price = Number(bulkPrice.replace(",", "."));
+    if (names.length === 0) {
+      setError("Cole pelo menos um bairro, um por linha.");
+      return;
+    }
+    if (!Number.isFinite(price) || price < 0) {
+      setError("Informe o valor padrão da entrega para esses bairros.");
+      return;
+    }
+    setLoading(true);
+    setError("");
+    setNotice("");
+    let created = 0;
+    let skipped = 0;
+    for (const name of names) {
+      try {
+        await requestJson("/api/admin/zonas-entrega", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name, price, active: true }),
+        });
+        created += 1;
+      } catch {
+        // Duplicado ou inválido: ignora e segue para o próximo da lista.
+        skipped += 1;
+      }
+    }
+    setLoading(false);
+    setBulkNeighborhoods("");
+    setNotice(
+      `${created} ${created === 1 ? "bairro cadastrado" : "bairros cadastrados"}` +
+      (skipped > 0 ? `; ${skipped} ignorado(s) por já existir(em) ou ser(em) inválido(s).` : "."),
+    );
+    await loadDashboard();
   }
 
   function statusLabel(status: string) {
@@ -1000,10 +1084,19 @@ export default function AdminPage() {
     );
   }
 
-  const faixasAtivas = deliveryZones.filter((zone) => zone.active);
-  const conflitosCep = detectarConflitos(deliveryZones);
-  const buracosCep = buracosDeCobertura(deliveryZones);
-  const coberturaFortaleza = coberturaPercentual(deliveryZones);
+  const bairrosAtivos = deliveryZones.filter((zone) => zone.active);
+  const exemploFrete = settings.vehicleConsumptionKmPerLiter && settings.fuelPriceInCents
+    ? calcularFrete({
+        distanciaKm: Number(exemploDistanciaKm.replace(",", ".")) || 0,
+        consumoKmPorLitro: settings.vehicleConsumptionKmPerLiter,
+        precoCombustivelCentavos: settings.fuelPriceInCents,
+        idaEVolta: settings.deliveryRoundTrip ?? true,
+        taxaFixaCentavos: settings.deliveryFixedFeeInCents ?? 0,
+        margemPercentual: settings.deliveryMarginPercent ?? 0,
+        minimoCentavos: settings.deliveryMinimumFeeInCents ?? 0,
+        arredondamentoCentavos: settings.deliveryRoundingInCents ?? 50,
+      })
+    : null;
 
   return (
     <main className="admin-screen admin-dashboard">
@@ -1514,105 +1607,232 @@ export default function AdminPage() {
         {section === "delivery" ? (
           <section className="admin-section">
             <div className="admin-toolbar">
-              <button className="button button-primary" onClick={() => startZoneEdit()}>+ Nova Faixa de CEP / Entrega</button>
+              <button className="button button-primary" onClick={() => startZoneEdit()}>+ Novo bairro / entrega</button>
             </div>
 
-            <div className="admin-panel admin-cep-check">
+            <div className="admin-panel">
               <div className="admin-panel-heading">
                 <div>
-                  <h2>Verificação de CEPs</h2>
+                  <h2>Entrega local por bairro</h2>
                   <p>
-                    {faixasAtivas.length} {faixasAtivas.length === 1 ? "faixa ativa" : "faixas ativas"} ·{" "}
-                    Fortaleza ({formatarCep(FORTALEZA_CEP.start)} a {formatarCep(FORTALEZA_CEP.end)}) está{" "}
-                    {coberturaFortaleza.toLocaleString("pt-BR")}% coberta pela entrega local.
+                    {bairrosAtivos.length} {bairrosAtivos.length === 1 ? "bairro ativo cadastrado" : "bairros ativos cadastrados"}.
+                    O cliente digita o CEP e o sistema identifica o bairro. Com o cálculo automático ligado,
+                    o valor vem da distância a partir da loja, para qualquer bairro de Fortaleza;
+                    o valor manual de cada bairro fica como reserva. Bairro desativado não recebe entrega local.
                   </p>
                 </div>
               </div>
+            </div>
 
-              {conflitosCep.length > 0 ? (
-                <div className="admin-alert admin-alert-error">
-                  <strong>Conflitos entre faixas ativas:</strong>
-                  <ul className="admin-cep-list">
-                    {conflitosCep.map((conflito) => (
-                      <li key={`${conflito.a.id}-${conflito.b.id}`}>
-                        “{conflito.a.name}” ({formatarCep(conflito.a.postalCodeStart)} a {formatarCep(conflito.a.postalCodeEnd)}) cruza com
-                        “{conflito.b.name}” ({formatarCep(conflito.b.postalCodeStart)} a {formatarCep(conflito.b.postalCodeEnd)}) no trecho{" "}
-                        {formatarCep(conflito.sobreposicao.start)} a {formatarCep(conflito.sobreposicao.end)}. Desative ou edite uma delas.
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              ) : null}
-
-              {buracosCep.length === 0 ? (
-                <p className="admin-alert admin-alert-success">
-                  Fortaleza inteira coberta: todos os bairros têm entrega local, sem conflito de CEP.
-                </p>
-              ) : (
-                <div>
-                  <p className="admin-muted">
-                    Trechos de Fortaleza ainda sem entrega local (o cliente cai na entrega terceirizada pelo WhatsApp).
-                    Para cobrir tudo sem conflito, crie faixas exatamente nestes intervalos ou desative as atuais e crie uma única
-                    faixa de {formatarCep(FORTALEZA_CEP.start)} a {formatarCep(FORTALEZA_CEP.end)}:
-                  </p>
-                  <ul className="admin-cep-list">
-                    {buracosCep.map((buraco) => (
-                      <li key={`${buraco.start}-${buraco.end}`}>
-                        {formatarCep(buraco.start)} a {formatarCep(buraco.end)}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
+            <div className="admin-form">
+              <div className="admin-form-header">
+                <h2>Cálculo do frete</h2>
+              </div>
+              <p className="admin-muted">
+                Fórmula a partir do endereço da loja: distância até o cliente
+                {settings.deliveryRoundTrip ?? true ? " (ida e volta)" : " (só ida)"} ÷ consumo do veículo
+                × preço do combustível, mais taxa fixa e margem, respeitando o valor mínimo.
+                Preencha o consumo e o preço do combustível e ative para valer na loja.
+              </p>
+              <div className="admin-form-grid">
+                <label className="admin-checkbox-label">
+                  <input
+                    type="checkbox"
+                    checked={settings.deliveryFormulaEnabled ?? false}
+                    onChange={(e) => setSettings((c) => ({ ...c, deliveryFormulaEnabled: e.target.checked }))}
+                  />
+                  Ativar cálculo automático
+                </label>
+                <label className="admin-checkbox-label">
+                  <input
+                    type="checkbox"
+                    checked={settings.deliveryRoundTrip ?? true}
+                    onChange={(e) => setSettings((c) => ({ ...c, deliveryRoundTrip: e.target.checked }))}
+                  />
+                  Cobrar ida e volta
+                </label>
+                <label>Endereço de origem
+                  <input
+                    value={settings.deliveryOriginAddress ?? ORIGEM_ENTREGA_PADRAO.address}
+                    onChange={(e) => setSettings((c) => ({ ...c, deliveryOriginAddress: e.target.value }))}
+                    placeholder={ORIGEM_ENTREGA_PADRAO.address}
+                  />
+                </label>
+                <label>CEP de origem
+                  <input
+                    value={settings.deliveryOriginPostalCode ?? "60191-365"}
+                    onChange={(e) => setSettings((c) => ({ ...c, deliveryOriginPostalCode: e.target.value }))}
+                    placeholder="60191-365"
+                    inputMode="numeric"
+                  />
+                </label>
+                <label>Consumo do veículo (km/L)
+                  <input
+                    type="number" min="1" max="50" step="0.1" inputMode="decimal"
+                    value={settings.vehicleConsumptionKmPerLiter ?? ""}
+                    onChange={(e) => setSettings((c) => ({
+                      ...c,
+                      vehicleConsumptionKmPerLiter: e.target.value === "" ? null : Number(e.target.value),
+                    }))}
+                    placeholder="Ex: 12"
+                  />
+                </label>
+                <label>Preço do combustível (R$/L)
+                  <input
+                    type="number" min="0.01" max="50" step="0.01" inputMode="decimal"
+                    value={settings.fuelPriceInCents ? settings.fuelPriceInCents / 100 : ""}
+                    onChange={(e) => setSettings((c) => ({
+                      ...c,
+                      fuelPriceInCents: e.target.value === "" ? null : Math.round(Number(e.target.value) * 100),
+                    }))}
+                    placeholder="Ex: 5,89"
+                  />
+                </label>
+                <label>Taxa fixa (R$)
+                  <input
+                    type="number" min="0" step="0.50" inputMode="decimal"
+                    value={(settings.deliveryFixedFeeInCents ?? 0) / 100}
+                    onChange={(e) => setSettings((c) => ({
+                      ...c,
+                      deliveryFixedFeeInCents: Math.round((Number(e.target.value) || 0) * 100),
+                    }))}
+                  />
+                </label>
+                <label>Margem (%)
+                  <input
+                    type="number" min="0" max="500" step="1" inputMode="decimal"
+                    value={settings.deliveryMarginPercent ?? 0}
+                    onChange={(e) => setSettings((c) => ({
+                      ...c,
+                      deliveryMarginPercent: Number(e.target.value) || 0,
+                    }))}
+                  />
+                </label>
+                <label>Valor mínimo (R$)
+                  <input
+                    type="number" min="0" step="0.50" inputMode="decimal"
+                    value={(settings.deliveryMinimumFeeInCents ?? 0) / 100}
+                    onChange={(e) => setSettings((c) => ({
+                      ...c,
+                      deliveryMinimumFeeInCents: Math.round((Number(e.target.value) || 0) * 100),
+                    }))}
+                  />
+                </label>
+                <label>Arredondamento
+                  <select
+                    value={settings.deliveryRoundingInCents ?? 50}
+                    onChange={(e) => setSettings((c) => ({
+                      ...c,
+                      deliveryRoundingInCents: Number(e.target.value),
+                    }))}
+                  >
+                    <option value={10}>R$ 0,10</option>
+                    <option value={50}>R$ 0,50</option>
+                    <option value={100}>R$ 1,00</option>
+                  </select>
+                </label>
+                <label>Exemplo: destino a quantos km?
+                  <input
+                    type="number" min="0" step="0.5" inputMode="decimal"
+                    value={exemploDistanciaKm}
+                    onChange={(e) => setExemploDistanciaKm(e.target.value)}
+                  />
+                </label>
+              </div>
+              <p className="admin-muted">
+                {exemploFrete
+                  ? `Exemplo ao vivo: ${exemploFrete.distanciaKm.toLocaleString("pt-BR")} km de ida = ` +
+                    `${exemploFrete.kmConsiderados.toLocaleString("pt-BR")} km considerados, ` +
+                    `${exemploFrete.litros.toLocaleString("pt-BR", { maximumFractionDigits: 2 })} L, ` +
+                    `combustível ${money(exemploFrete.custoCombustivelCentavos)} → frete de ${money(exemploFrete.totalCentavos)}.`
+                  : "Preencha o consumo do veículo e o preço do combustível para ver o exemplo ao vivo da fórmula."}
+              </p>
+              <div className="admin-form-actions">
+                <button type="button" className="button button-primary" disabled={loading} onClick={() => void saveDeliveryFormula()}>
+                  {loading ? "Salvando..." : "Salvar cálculo do frete"}
+                </button>
+              </div>
             </div>
 
             {zoneFormOpen ? (
               <form className="admin-form" onSubmit={saveZone}>
                 <div className="admin-form-header">
-                  <h2>{zoneForm.id ? "Editar Faixa de Entrega" : "Nova Faixa de Entrega"}</h2>
+                  <h2>{zoneForm.id ? "Editar bairro" : "Novo bairro"}</h2>
                   <button type="button" className="button button-quiet" onClick={() => setZoneFormOpen(false)}>Fechar</button>
                 </div>
                 <div className="admin-form-grid">
-                  <label>Nome da Região / Bairro
-                    <input required value={zoneForm.name} onChange={(e) => setZoneForm((c) => ({ ...c, name: e.target.value }))} placeholder="Ex: Centro / Fortaleza" />
+                  <label>Bairro
+                    <input required value={zoneForm.name} onChange={(e) => setZoneForm((c) => ({ ...c, name: e.target.value }))} placeholder="Ex: Aldeota" />
                   </label>
-                  <label>CEP Inicial
-                    <input required maxLength={9} value={zoneForm.postalCodeStart} onChange={(e) => setZoneForm((c) => ({ ...c, postalCodeStart: e.target.value }))} placeholder="60000000" />
-                  </label>
-                  <label>CEP Final
-                    <input required maxLength={9} value={zoneForm.postalCodeEnd} onChange={(e) => setZoneForm((c) => ({ ...c, postalCodeEnd: e.target.value }))} placeholder="60099999" />
-                  </label>
-                  <label>Preço do Frete (R$)
+                  <label>Valor da entrega (R$)
                     <input required value={zoneForm.price} onChange={(e) => setZoneForm((c) => ({ ...c, price: e.target.value }))} placeholder="10,00" />
                   </label>
                   <label className="admin-checkbox-label">
                     <input type="checkbox" checked={zoneForm.active} onChange={(e) => setZoneForm((c) => ({ ...c, active: e.target.checked }))} />
-                    Zona ativa
+                    Bairro ativo
                   </label>
                 </div>
                 <div className="admin-form-actions">
-                  <button className="button button-primary" disabled={loading}>{loading ? "Salvando..." : "Salvar faixa"}</button>
+                  <button className="button button-primary" disabled={loading}>{loading ? "Salvando..." : "Salvar bairro"}</button>
                   <button type="button" className="button button-outline" onClick={() => setZoneFormOpen(false)}>Cancelar</button>
                 </div>
               </form>
             ) : null}
 
+            <form className="admin-form" onSubmit={saveBulkNeighborhoods}>
+              <div className="admin-form-header">
+                <h2>Cadastrar vários bairros de uma vez</h2>
+              </div>
+              <div className="admin-form-grid">
+                <label>Bairros, um por linha
+                  <textarea
+                    rows={6}
+                    value={bulkNeighborhoods}
+                    onChange={(e) => setBulkNeighborhoods(e.target.value)}
+                    placeholder={"Aldeota\nCentro\nMeireles"}
+                  />
+                </label>
+                <label>Valor padrão (R$)
+                  <input required value={bulkPrice} onChange={(e) => setBulkPrice(e.target.value)} placeholder="10,00" />
+                </label>
+              </div>
+              <p className="admin-muted">
+                Todos entram ativos com o valor padrão; depois é só editar os que tiverem preço diferente.
+                Bairros já cadastrados são ignorados. A lista pronta vem dos bairros oficiais de Fortaleza
+                do SIMDA/Prefeitura ({BAIRROS_FORTALEZA.length} bairros).
+              </p>
+              <div className="admin-form-actions">
+                <button
+                  type="button"
+                  className="button button-outline"
+                  disabled={loading}
+                  onClick={() => setBulkNeighborhoods(BAIRROS_FORTALEZA.join("\n"))}
+                >
+                  Preencher com os bairros de Fortaleza
+                </button>
+                <button className="button button-primary" disabled={loading}>{loading ? "Cadastrando..." : "Adicionar todos"}</button>
+              </div>
+            </form>
+
             <div className="admin-table-wrapper">
               <table className="admin-table">
                 <thead>
                   <tr>
-                    <th>Região</th>
-                    <th>Faixa de CEP</th>
-                    <th>Valor do Frete</th>
-                    <th>Status</th>
+                    <th>Bairro</th>
+                    <th>Valor manual (reserva)</th>
+                    <th>Ativo</th>
                     <th>Ações</th>
                   </tr>
                 </thead>
                 <tbody>
                   {deliveryZones.map((zone) => (
                     <tr key={zone.id}>
-                      <td><strong>{zone.name}</strong></td>
-                      <td>{formatarCep(zone.postalCodeStart)} até {formatarCep(zone.postalCodeEnd)}</td>
+                      <td>
+                        <strong>{zone.name}</strong>
+                        {!zone.neighborhood && zone.postalCodeStart ? (
+                          <small className="admin-muted"> · cadastro antigo por faixa de CEP</small>
+                        ) : null}
+                      </td>
                       <td>{money(zone.priceInCents)}</td>
                       <td>{zone.active ? "Ativo" : "Inativo"}</td>
                       <td>
@@ -1624,7 +1844,7 @@ export default function AdminPage() {
                     </tr>
                   ))}
                   {deliveryZones.length === 0 ? (
-                    <tr><td colSpan={5} className="admin-muted">Nenhuma zona de entrega cadastrada.</td></tr>
+                    <tr><td colSpan={4} className="admin-muted">Nenhum bairro cadastrado. Cadastre o primeiro bairro ou vários de uma vez acima.</td></tr>
                   ) : null}
                 </tbody>
               </table>

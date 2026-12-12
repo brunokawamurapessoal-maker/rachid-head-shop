@@ -17,6 +17,12 @@ import {
   getCorreiosConfig,
 } from "@/lib/correios";
 import { ShippingCode } from "@/lib/shipping-shared";
+import { distanciaEntregaKm } from "@/lib/distancia-entrega";
+import {
+  ConfigFormulaFrete,
+  ORIGEM_ENTREGA_PADRAO,
+  decidirEntregaLocal,
+} from "@/lib/frete-distancia";
 
 export type { ShippingCode } from "@/lib/shipping-shared";
 export { isShippingCode, rotuloMetodoEnvio } from "@/lib/shipping-shared";
@@ -34,6 +40,16 @@ export type ShippingOption = {
   serviceCode?: string;
   /** Prazo em dias úteis dos Correios; `null` = a confirmar. */
   deliveryDays?: number | null;
+  /** Entrega local calculada pela fórmula de distância? */
+  calculoAutomatico?: boolean;
+  /** Distância de ida considerada na fórmula, em km. */
+  distanciaKm?: number;
+  /** Km cobrados (ida, ou ida e volta). */
+  kmConsiderados?: number;
+  /** Litros estimados pela fórmula. */
+  litros?: number;
+  /** Como a distância foi obtida: rota real ou estimativa. */
+  fonteDistancia?: "rota" | "estimada" | null;
 };
 
 export type QuoteShippingOptions = {
@@ -114,7 +130,12 @@ async function consultarEndereco(cep: string): Promise<{ address: CepAddress; so
 
 /**
  * Cota as opções de entrega para um CEP de destino:
- * 1. entrega local, se o CEP for da cidade da loja e cair numa faixa ativa;
+ * 1. entrega local: o CEP identifica o bairro; com o cálculo automático
+ *    ligado (admin → Entregas), o valor vem da fórmula por distância a
+ *    partir do endereço da loja (consumo do veículo × preço do
+ *    combustível), para qualquer bairro da cidade — bairro cadastrado
+ *    inativo bloqueia. Sem fórmula/distância, vale o valor manual do
+ *    bairro e, na transição, a faixa de CEP legada ativa;
  * 2. serviços dos Correios configurados (preço + prazo), quando a integração
  *    está configurada, há CEP de origem (loja no admin ou
  *    `CORREIOS_CEP_ORIGEM`) e pacote válido — vale para qualquer cidade;
@@ -129,31 +150,92 @@ export async function quoteShipping(postalCode: string, opcoes: QuoteShippingOpt
     consultarEndereco(cleanPostalCode),
     prisma.storeSettings.findUnique({
       where: { id: "main" },
-      select: { city: true, state: true, postalCode: true },
+      select: {
+        city: true,
+        state: true,
+        postalCode: true,
+        deliveryFormulaEnabled: true,
+        deliveryOriginPostalCode: true,
+        vehicleConsumptionKmPerLiter: true,
+        fuelPriceInCents: true,
+        deliveryRoundTrip: true,
+        deliveryFixedFeeInCents: true,
+        deliveryMarginPercent: true,
+        deliveryMinimumFeeInCents: true,
+        deliveryRoundingInCents: true,
+      },
     }),
+    // Todas as zonas (ativas e inativas): cadastro inativo do bairro
+    // precisa bloquear a entrega local automática.
     prisma.deliveryZone.findMany({
-      where: { active: true },
-      orderBy: [{ postalCodeStart: "asc" }, { postalCodeEnd: "asc" }],
+      orderBy: [{ name: "asc" }],
     }),
   ]);
   const storeCity = store?.city || "Fortaleza";
   const storeState = store?.state || "CE";
   const isSameCity = normalizeLocation(address.city) === normalizeLocation(storeCity) &&
     address.state.toUpperCase() === storeState.toUpperCase();
-  const matchingZone = isSameCity
-    ? zones.find((zone: { postalCodeStart: string; postalCodeEnd: string }) => cleanPostalCode >= zone.postalCodeStart && cleanPostalCode <= zone.postalCodeEnd)
-    : undefined;
+
+  const formula: ConfigFormulaFrete | null = store?.deliveryFormulaEnabled &&
+    store.vehicleConsumptionKmPerLiter && store.fuelPriceInCents
+    ? {
+        ativo: true,
+        consumoKmPorLitro: store.vehicleConsumptionKmPerLiter,
+        precoCombustivelCentavos: store.fuelPriceInCents,
+        idaEVolta: store.deliveryRoundTrip,
+        taxaFixaCentavos: store.deliveryFixedFeeInCents,
+        margemPercentual: store.deliveryMarginPercent,
+        minimoCentavos: store.deliveryMinimumFeeInCents,
+        arredondamentoCentavos: store.deliveryRoundingInCents,
+      }
+    : null;
+
+  // Distância só é buscada quando a fórmula está ativa e o destino é na
+  // cidade da loja; falha de distância nunca quebra a cotação (cai para o
+  // valor manual do bairro dentro de decidirEntregaLocal).
+  let distancia: Awaited<ReturnType<typeof distanciaEntregaKm>> = null;
+  if (formula && isSameCity && address.neighborhood.trim()) {
+    const cepOrigemEntrega =
+      normalizeCep(store?.deliveryOriginPostalCode ?? "") ??
+      normalizeCep(store?.postalCode ?? "") ??
+      ORIGEM_ENTREGA_PADRAO.postalCode;
+    distancia = await distanciaEntregaKm(cepOrigemEntrega, cleanPostalCode).catch(() => null);
+  }
+
+  const decisaoLocal = isSameCity
+    ? decidirEntregaLocal({
+        zonas: zones,
+        bairro: address.neighborhood,
+        cep: cleanPostalCode,
+        formula,
+        distanciaKm: distancia?.distanciaKm ?? null,
+        fonteDistancia: distancia?.fonte ?? null,
+      })
+    : { tipo: "nenhum" as const };
+  const matchingZone = decisaoLocal.tipo === "automatico" ||
+    decisaoLocal.tipo === "manual" || decisaoLocal.tipo === "legado"
+    ? decisaoLocal
+    : null;
 
   const options: ShippingOption[] = [];
   if (matchingZone) {
     options.push({
       code: "LOCAL",
-      name: `Entrega local · ${matchingZone.name}`,
+      name: `Entrega local · ${matchingZone.nome}`,
       priceInCents: matchingZone.priceInCents,
       deliveryTime: "Prazo a combinar com a loja",
       free: matchingZone.priceInCents === 0,
       quotePending: false,
       provider: "local",
+      ...(matchingZone.tipo === "automatico"
+        ? {
+            calculoAutomatico: true,
+            distanciaKm: Math.round(matchingZone.calculo.distanciaKm * 10) / 10,
+            kmConsiderados: Math.round(matchingZone.calculo.kmConsiderados * 10) / 10,
+            litros: Math.round(matchingZone.calculo.litros * 100) / 100,
+            fonteDistancia: matchingZone.fonteDistancia,
+          }
+        : { calculoAutomatico: false }),
     });
   }
 
@@ -213,8 +295,10 @@ export async function quoteShipping(postalCode: string, opcoes: QuoteShippingOpt
   return {
     address: { ...address, source },
     store: { city: storeCity, state: storeState },
-    /** Nome da faixa de entrega local que cobre o CEP, ou `null`. */
-    localZone: matchingZone?.name ?? null,
+    /** Bairro identificado pelo CEP (como o provedor retornou). */
+    neighborhood: address.neighborhood,
+    /** Bairro/zona de entrega local que cobre o endereço, ou `null`. */
+    localZone: matchingZone?.nome ?? null,
     /** A integração dos Correios tem credenciais configuradas? (sem expor quais) */
     correiosConfigurado: correiosAtivo,
     options,

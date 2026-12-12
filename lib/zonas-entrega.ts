@@ -1,17 +1,139 @@
 /**
- * Verificação de conflitos e cobertura das faixas de CEP de entrega local.
- * Módulo puro (sem Prisma/banco), usado pela API do admin, pelo painel de
- * Entregas e pelos testes.
+ * Entrega local por bairro + verificação legada de faixas de CEP.
+ * Módulo puro (sem Prisma/banco), usado pela cotação, pela API do admin,
+ * pelo painel de Entregas e pelos testes.
+ *
+ * Modelo atual (decisão do Bruno): o admin cadastra só bairro + valor. O
+ * cliente digita o CEP, o sistema identifica o bairro (ViaCEP/BrasilAPI) e
+ * busca o valor atribuído àquele bairro — sem CEP de entrada/saída.
+ * As funções de faixa/conflito/cobertura abaixo ficam apenas para o
+ * fallback de transição das zonas antigas e para os testes.
  */
 
 export type FaixaEntrega = {
   id?: string;
   name: string;
-  postalCodeStart: string;
-  postalCodeEnd: string;
+  /** Bairro normalizado; nulo/ausente nas zonas legadas por faixa. */
+  neighborhood?: string | null;
+  /** Legado: faixa de CEP. Nulo nas zonas novas, que são por bairro. */
+  postalCodeStart?: string | null;
+  postalCodeEnd?: string | null;
   priceInCents: number;
   active: boolean;
 };
+
+/**
+ * Normaliza um nome de bairro para comparação: sem acento, minúsculo,
+ * espaços colapsados e sem o prefixo genérico "bairro ". É a chave gravada
+ * em `DeliveryZone.neighborhood` e aplicada ao bairro que o CEP retorna,
+ * para "Aldeota", "ALDEOTA" e " aldeota " casarem com o mesmo cadastro.
+ */
+export function normalizarBairro(bairro: string): string {
+  return bairro
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLocaleLowerCase("pt-BR")
+    .replace(/[.,]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/^bairro\s+/, "");
+}
+
+/**
+ * Aliases de bairro (chaves e valores já normalizados): o nome que o CEP
+ * retorna nem sempre é o nome oficial da lista do SIMDA/Prefeitura. Ex.:
+ * o CEP pode retornar "Sapiranga" para o bairro cadastrado como
+ * "Sapiranga Coité", ou "Dendê" para "Rachel de Queiroz".
+ */
+export const ALIASES_BAIRRO: Record<string, string> = {
+  "sapiranga": "sapiranga coite",
+  "sao gerardo": "sao gerardo alagadico",
+  "alagadico": "sao gerardo alagadico",
+  "dende": "rachel de queiroz",
+  "de lourdes": "bairro de lourdes",
+  "lourdes": "bairro de lourdes",
+  "conjunto ceara": "conjunto ceara i",
+  "jockey clube": "joquei clube",
+  "manuel dias branco": "manoel dias branco",
+  "praia do futuro": "praia do futuro i",
+  "praia do futuro ii": "praia do futuro i",
+  "jose walter": "prefeito jose walter",
+  "manoel satiro": "vila manoel satiro",
+};
+
+/**
+ * Chave canônica do bairro: normalizada e com alias aplicado. É a chave
+ * gravada em `DeliveryZone.neighborhood` e aplicada ao bairro do CEP.
+ * Note que normalizarBairro("Bairro de Lourdes") = "de lourdes", que o
+ * alias leva de volta a "bairro de lourdes".
+ */
+export function chaveBairro(bairro: string): string {
+  const normalizado = normalizarBairro(bairro);
+  return ALIASES_BAIRRO[normalizado] ?? normalizado;
+}
+
+function chaveDaZona(zona: FaixaEntrega): string {
+  return zona.neighborhood ? normalizarBairro(zona.neighborhood) : normalizarBairro(zona.name);
+}
+
+/**
+ * Zona ativa do bairro informado, ou null. Casa pelo `neighborhood`
+ * normalizado; zonas legadas sem `neighborhood` casam pelo `name`
+ * normalizado (ex.: faixa antiga chamada "Centro" vale para o bairro
+ * Centro até o Bruno recadastrar por bairro).
+ * Match exato tem prioridade sobre alias: se "Praia do Futuro II" estiver
+ * cadastrado separado, ele vence o alias para "Praia do Futuro I".
+ */
+export function encontrarZonaPorBairro<T extends FaixaEntrega>(
+  zonas: T[],
+  bairro: string | null | undefined,
+): T | null {
+  const alvo = normalizarBairro(bairro ?? "");
+  if (!alvo) return null;
+  const ativas = zonas.filter((zona) => zona.active);
+  const exata = ativas.find((zona) => chaveDaZona(zona) === alvo);
+  if (exata) return exata;
+  const alvoCanonico = chaveBairro(bairro ?? "");
+  return ativas.find((zona) => chaveBairro(chaveDaZona(zona)) === alvoCanonico) ?? null;
+}
+
+/** Zona já cadastrada para o bairro (ativa ou não), exceto o próprio id. */
+export function bairroJaCadastrado<T extends FaixaEntrega>(
+  zonas: T[],
+  bairro: string,
+  excludeId?: string,
+): T | null {
+  const alvo = normalizarBairro(bairro);
+  if (!alvo) return null;
+  const candidatas = zonas.filter((zona) => !excludeId || zona.id !== excludeId);
+  const exata = candidatas.find((zona) => chaveDaZona(zona) === alvo);
+  if (exata) return exata;
+  const alvoCanonico = chaveBairro(bairro);
+  return candidatas.find((zona) => chaveBairro(chaveDaZona(zona)) === alvoCanonico) ?? null;
+}
+
+/**
+ * Seleção da entrega local: primeiro pelo bairro que o CEP retornou;
+ * se nenhum bairro casar, fallback legado para a faixa de CEP antiga ativa
+ * que contém o CEP (transição — produção não quebra antes de o Bruno
+ * cadastrar os bairros; depois disso, bairro sem cadastro = sem entrega
+ * local e o pedido segue pela terceirizada no WhatsApp).
+ */
+export function selecionarZonaLocal<T extends FaixaEntrega>(
+  zonas: T[],
+  bairro: string | null | undefined,
+  cep: string,
+): T | null {
+  const porBairro = encontrarZonaPorBairro(zonas, bairro);
+  if (porBairro) return porBairro;
+  const digitos = cep.replace(/\D/g, "");
+  if (!/^\d{8}$/.test(digitos)) return null;
+  return zonas.find((zona) =>
+    zona.active &&
+    !!zona.postalCodeStart && !!zona.postalCodeEnd &&
+    digitos >= zona.postalCodeStart && digitos <= zona.postalCodeEnd,
+  ) ?? null;
+}
 
 export type IntervaloCep = { start: string; end: string };
 
@@ -38,8 +160,11 @@ function paraCep(numero: number): string {
   return String(numero).padStart(8, "0");
 }
 
-function faixaValida(faixa: FaixaEntrega): boolean {
-  return /^\d{8}$/.test(faixa.postalCodeStart) &&
+function faixaValida(
+  faixa: FaixaEntrega,
+): faixa is FaixaEntrega & { postalCodeStart: string; postalCodeEnd: string } {
+  return !!faixa.postalCodeStart && !!faixa.postalCodeEnd &&
+    /^\d{8}$/.test(faixa.postalCodeStart) &&
     /^\d{8}$/.test(faixa.postalCodeEnd) &&
     faixa.postalCodeStart <= faixa.postalCodeEnd;
 }
@@ -56,7 +181,7 @@ export function sobreposicaoEntre(a: IntervaloCep, b: IntervaloCep): IntervaloCe
  * não conflitam. Serve para revelar dados legados sobrepostos no painel.
  */
 export function detectarConflitos(faixas: FaixaEntrega[]): ConflitoFaixas[] {
-  const ativas = faixas.filter((faixa) => faixa.active && faixaValida(faixa));
+  const ativas = faixas.filter((faixa) => faixa.active).filter(faixaValida);
   const conflitos: ConflitoFaixas[] = [];
   for (let i = 0; i < ativas.length; i += 1) {
     for (let j = i + 1; j < ativas.length; j += 1) {
@@ -102,7 +227,8 @@ export function buracosDeCobertura(
   const alvoInicio = paraNumero(alvo.start);
   const alvoFim = paraNumero(alvo.end);
   const cobertos = faixas
-    .filter((faixa) => faixa.active && faixaValida(faixa))
+    .filter((faixa) => faixa.active)
+    .filter(faixaValida)
     .map((faixa) => ({
       inicio: Math.max(paraNumero(faixa.postalCodeStart), alvoInicio),
       fim: Math.min(paraNumero(faixa.postalCodeEnd), alvoFim),
@@ -155,7 +281,7 @@ export function mensagemConflito(
 ): string {
   return (
     `Conflito com a faixa ativa “${faixaConflitante.name}” ` +
-    `(${formatarCep(faixaConflitante.postalCodeStart)} a ${formatarCep(faixaConflitante.postalCodeEnd)}, ` +
+    `(${formatarCep(faixaConflitante.postalCodeStart ?? "")} a ${formatarCep(faixaConflitante.postalCodeEnd ?? "")}, ` +
     `${formatarPreco(faixaConflitante.priceInCents)}): ` +
     `o trecho ${formatarCep(sobreposicao.start)} a ${formatarCep(sobreposicao.end)} já está coberto por ela. ` +
     `Desative ou edite essa faixa, ou ajuste os CEPs para não se cruzarem.`

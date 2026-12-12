@@ -12,7 +12,8 @@ export const dynamic = "force-dynamic";
  *   o peso continua sendo o pacote padrão, pois os produtos ainda não têm
  *   peso/dimensões próprios)
  *
- * Retorna o endereço do CEP, a faixa local que o cobre (se houver) e as
+ * Retorna o endereço do CEP, o bairro identificado, a entrega local daquele
+ * bairro (se cadastrado) e as
  * opções de entrega: local, Correios (quando configurado) e terceirizada.
  * Nunca expõe credenciais nem configuração dos Correios — no máximo o
  * booleano `correiosConfigurado`.
@@ -23,6 +24,7 @@ async function responder(cep: string) {
     return NextResponse.json({
       ...quote.address,
       loja: quote.store,
+      bairro: quote.neighborhood,
       zonaLocal: quote.localZone,
       entregaLocal: quote.localZone !== null,
       correiosConfigurado: quote.correiosConfigurado,
@@ -35,6 +37,12 @@ async function responder(cep: string) {
         gratis: option.free,
         cotacaoPendente: option.quotePending,
         provedor: option.provider,
+        // Conferência do cálculo automático por distância (quando houver):
+        calculoAutomatico: option.calculoAutomatico ?? false,
+        distanciaKm: option.distanciaKm ?? null,
+        kmConsiderados: option.kmConsiderados ?? null,
+        litros: option.litros ?? null,
+        fonteDistancia: option.fonteDistancia ?? null,
       })),
     }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {

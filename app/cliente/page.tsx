@@ -42,7 +42,7 @@ type CustomerPromotion = {
   promotionPercent: number;
 };
 type AddressOptions = {
-  zones: { name: string; postalCodeStart: string; postalCodeEnd: string }[];
+  zones: { name: string; neighborhood: string | null }[];
   store: { city: string; state: string };
   whatsapp: string;
 };
@@ -82,8 +82,8 @@ export default function CustomerPage() {
   const [orders, setOrders] = useState<CustomerOrder[]>([]);
   const [promotions, setPromotions] = useState<CustomerPromotion[]>([]);
   const [addressOptions, setAddressOptions] = useState<AddressOptions>(emptyAddressOptions);
-  // "zone": bairro veio de uma faixa de entrega local (select).
-  // "free": CEP fora das faixas locais — bairro editável, sem bloquear salvar;
+  // "zone": bairro identificado pelo CEP tem entrega local cadastrada (select).
+  // "free": bairro sem entrega local — bairro editável, sem bloquear salvar;
   // a entrega será pelos Correios (se configurado) ou terceirizada.
   const [neighborhoodMode, setNeighborhoodMode] = useState<"zone" | "free">("free");
   const [outsideLocalZone, setOutsideLocalZone] = useState(false);
@@ -156,14 +156,9 @@ export default function CustomerPage() {
     setError("");
     try {
       const data = await requestJson(`/api/frete?cep=${encodeURIComponent(customer.postalCode)}`);
-      const cleanPostalCode = String(data.postalCode).replace(/\D/g, "");
-      const normalizeLocation = (value: string) => value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLocaleLowerCase("pt-BR");
-      const isStoreCity = normalizeLocation(data.city) === normalizeLocation(addressOptions.store.city) &&
-        data.state.toUpperCase() === addressOptions.store.state.toUpperCase();
-      const zoneFromOptions = isStoreCity
-        ? addressOptions.zones.find((zone) => cleanPostalCode >= zone.postalCodeStart && cleanPostalCode <= zone.postalCodeEnd)
-        : undefined;
-      const localZone: string | null = data.zonaLocal ?? zoneFromOptions?.name ?? null;
+      // O servidor já resolve a entrega local pelo bairro que o CEP retornou
+      // (zonaLocal); aqui só refletimos o resultado no formulário.
+      const localZone: string | null = data.zonaLocal ?? null;
       setCustomer((current) => ({
         ...current,
         postalCode: data.postalCode,
@@ -330,7 +325,7 @@ export default function CustomerPage() {
                 />
               )}
               <small>{neighborhoodMode === "zone"
-                ? "Bairro selecionado pela faixa de entrega local do seu CEP."
+                ? "Bairro identificado pelo CEP, com entrega local cadastrada para ele."
                 : "Busque o CEP para preencher o bairro automaticamente, ou digite manualmente. Fora da área de entrega local, o pedido vai pelos Correios (se disponível) ou por entrega terceirizada."}</small>
               {outsideLocalZone && whatsappHref(addressOptions.whatsapp, `Olá! Meu CEP é ${customer.postalCode} e quero saber sobre entrega para o meu endereço. Meu nome é ${customer.name}.`) ? (
                 <a
