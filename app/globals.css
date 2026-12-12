@@ -291,6 +291,8 @@ h1, h2, h3 { font-family: var(--serif); font-weight: 500; letter-spacing: -.01em
 .admin-alert-error { background: rgba(179, 56, 44, .12); color: var(--danger); }
 .admin-alert-success { background: rgba(63, 107, 74, .14); color: var(--ok); }
 .admin-alert code { overflow-wrap: anywhere; font-size: 13px; }
+.admin-cep-check { margin-bottom: 18px; }
+.admin-cep-list { margin: 8px 0 0; padding-left: 20px; line-height: 1.7; font-size: 15px; }
 .admin-dashboard { min-height: 100vh; padding-bottom: 70px; }
 .admin-header { min-height: 80px; padding: 12px clamp(20px, 6vw, 94px); display: flex; align-items: center; justify-content: space-between; gap: 18px; border-bottom: 1px solid var(--line); background: rgba(243, 246, 241, .92); }
 .admin-header-actions { display: flex; align-items: center; gap: 8px; }

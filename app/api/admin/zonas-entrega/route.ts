@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isSameOriginRequest, isValidAdminSession } from "@/lib/admin-auth";
 import { prisma } from "@/lib/prisma";
+import { mensagemConflito, sobreposicaoEntre } from "@/lib/zonas-entrega";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -30,15 +31,35 @@ function parseZone(body: unknown) {
 }
 
 async function overlaps(start: string, end: string, excludeId?: string) {
-  return prisma.deliveryZone.findFirst({
+  const faixa = await prisma.deliveryZone.findFirst({
     where: {
       active: true,
       ...(excludeId ? { id: { not: excludeId } } : {}),
       postalCodeStart: { lte: end },
       postalCodeEnd: { gte: start },
     },
-    select: { id: true },
+    orderBy: { postalCodeStart: "asc" },
+    select: { id: true, name: true, postalCodeStart: true, postalCodeEnd: true, priceInCents: true, active: true },
   });
+  if (!faixa) return null;
+  const sobreposicao = sobreposicaoEntre(
+    { start: faixa.postalCodeStart, end: faixa.postalCodeEnd },
+    { start, end },
+  );
+  return sobreposicao ? { faixa, sobreposicao } : null;
+}
+
+function conflitoResponse(conflito: NonNullable<Awaited<ReturnType<typeof overlaps>>>) {
+  return NextResponse.json(
+    {
+      erro: mensagemConflito(conflito.faixa, conflito.sobreposicao),
+      conflito: {
+        faixa: conflito.faixa,
+        sobreposicao: conflito.sobreposicao,
+      },
+    },
+    { status: 409 },
+  );
 }
 
 export async function GET(request: NextRequest) {
@@ -64,8 +85,9 @@ export async function POST(request: NextRequest) {
   const parsed = parseZone(body);
   if ("error" in parsed) return NextResponse.json({ erro: parsed.error }, { status: 400 });
   try {
-    if (parsed.value.active && await overlaps(parsed.value.postalCodeStart, parsed.value.postalCodeEnd)) {
-      return NextResponse.json({ erro: "Esta faixa se sobrepõe a outra faixa ativa." }, { status: 409 });
+    if (parsed.value.active) {
+      const conflito = await overlaps(parsed.value.postalCodeStart, parsed.value.postalCodeEnd);
+      if (conflito) return conflitoResponse(conflito);
     }
     const zone = await prisma.deliveryZone.create({ data: parsed.value });
     return NextResponse.json({ zone }, { status: 201 });
@@ -88,8 +110,9 @@ export async function PATCH(request: NextRequest) {
   const parsed = parseZone(body.zone);
   if ("error" in parsed) return NextResponse.json({ erro: parsed.error }, { status: 400 });
   try {
-    if (parsed.value.active && await overlaps(parsed.value.postalCodeStart, parsed.value.postalCodeEnd, body.id)) {
-      return NextResponse.json({ erro: "Esta faixa se sobrepõe a outra faixa ativa." }, { status: 409 });
+    if (parsed.value.active) {
+      const conflito = await overlaps(parsed.value.postalCodeStart, parsed.value.postalCodeEnd, body.id);
+      if (conflito) return conflitoResponse(conflito);
     }
     const zone = await prisma.deliveryZone.update({ where: { id: body.id }, data: parsed.value });
     return NextResponse.json({ zone });

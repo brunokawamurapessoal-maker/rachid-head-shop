@@ -3,6 +3,13 @@
 import { ChangeEvent, FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { rotuloMetodoEnvio } from "@/lib/shipping-shared";
+import {
+  buracosDeCobertura,
+  coberturaPercentual,
+  detectarConflitos,
+  formatarCep,
+  FORTALEZA_CEP,
+} from "@/lib/zonas-entrega";
 
 type Category = { id: string; name: string; icon: string; productCount: number };
 type Product = {
@@ -993,6 +1000,11 @@ export default function AdminPage() {
     );
   }
 
+  const faixasAtivas = deliveryZones.filter((zone) => zone.active);
+  const conflitosCep = detectarConflitos(deliveryZones);
+  const buracosCep = buracosDeCobertura(deliveryZones);
+  const coberturaFortaleza = coberturaPercentual(deliveryZones);
+
   return (
     <main className="admin-screen admin-dashboard">
       <header className="admin-header">
@@ -1505,6 +1517,55 @@ export default function AdminPage() {
               <button className="button button-primary" onClick={() => startZoneEdit()}>+ Nova Faixa de CEP / Entrega</button>
             </div>
 
+            <div className="admin-panel admin-cep-check">
+              <div className="admin-panel-heading">
+                <div>
+                  <h2>Verificação de CEPs</h2>
+                  <p>
+                    {faixasAtivas.length} {faixasAtivas.length === 1 ? "faixa ativa" : "faixas ativas"} ·{" "}
+                    Fortaleza ({formatarCep(FORTALEZA_CEP.start)} a {formatarCep(FORTALEZA_CEP.end)}) está{" "}
+                    {coberturaFortaleza.toLocaleString("pt-BR")}% coberta pela entrega local.
+                  </p>
+                </div>
+              </div>
+
+              {conflitosCep.length > 0 ? (
+                <div className="admin-alert admin-alert-error">
+                  <strong>Conflitos entre faixas ativas:</strong>
+                  <ul className="admin-cep-list">
+                    {conflitosCep.map((conflito) => (
+                      <li key={`${conflito.a.id}-${conflito.b.id}`}>
+                        “{conflito.a.name}” ({formatarCep(conflito.a.postalCodeStart)} a {formatarCep(conflito.a.postalCodeEnd)}) cruza com
+                        “{conflito.b.name}” ({formatarCep(conflito.b.postalCodeStart)} a {formatarCep(conflito.b.postalCodeEnd)}) no trecho{" "}
+                        {formatarCep(conflito.sobreposicao.start)} a {formatarCep(conflito.sobreposicao.end)}. Desative ou edite uma delas.
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+
+              {buracosCep.length === 0 ? (
+                <p className="admin-alert admin-alert-success">
+                  Fortaleza inteira coberta: todos os bairros têm entrega local, sem conflito de CEP.
+                </p>
+              ) : (
+                <div>
+                  <p className="admin-muted">
+                    Trechos de Fortaleza ainda sem entrega local (o cliente cai na entrega terceirizada pelo WhatsApp).
+                    Para cobrir tudo sem conflito, crie faixas exatamente nestes intervalos ou desative as atuais e crie uma única
+                    faixa de {formatarCep(FORTALEZA_CEP.start)} a {formatarCep(FORTALEZA_CEP.end)}:
+                  </p>
+                  <ul className="admin-cep-list">
+                    {buracosCep.map((buraco) => (
+                      <li key={`${buraco.start}-${buraco.end}`}>
+                        {formatarCep(buraco.start)} a {formatarCep(buraco.end)}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+
             {zoneFormOpen ? (
               <form className="admin-form" onSubmit={saveZone}>
                 <div className="admin-form-header">
@@ -1551,7 +1612,7 @@ export default function AdminPage() {
                   {deliveryZones.map((zone) => (
                     <tr key={zone.id}>
                       <td><strong>{zone.name}</strong></td>
-                      <td>{zone.postalCodeStart} até {zone.postalCodeEnd}</td>
+                      <td>{formatarCep(zone.postalCodeStart)} até {formatarCep(zone.postalCodeEnd)}</td>
                       <td>{money(zone.priceInCents)}</td>
                       <td>{zone.active ? "Ativo" : "Inativo"}</td>
                       <td>
