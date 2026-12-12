@@ -96,8 +96,8 @@ export async function POST(request: NextRequest) {
     if (!shippingOption) {
       return NextResponse.json({
         erro: body.frete === "LOCAL"
-          ? `Ainda não há entrega local configurada para esse CEP. Confira o endereço ou escolha a entrega terceirizada.`
-          : "Opção de entrega inválida.",
+          ? "Ainda não há entrega local configurada para esse CEP. Confira o endereço ou escolha outra opção de entrega."
+          : "Essa opção de entrega não está disponível para o seu CEP agora. Consulte o frete novamente e escolha outra opção.",
       }, { status: 400 });
     }
     if (customer.city && (
@@ -174,7 +174,11 @@ export async function POST(request: NextRequest) {
       `Telefone: ${customer.phone}`,
       "Itens:",
       ...orderItems.map((item) => `• ${item.quantity}x ${item.productName} – ${money(item.unitPriceInCents * item.quantity)}`),
-      `Entrega: ${shippingOption.code === "LOCAL" ? "Entrega local" : "Terceirizada (valor a combinar pelo WhatsApp)"}`,
+      `Entrega: ${shippingOption.code === "LOCAL"
+        ? shippingOption.name
+        : shippingOption.code === "TERCEIRIZADA"
+          ? "Terceirizada (valor a combinar pelo WhatsApp)"
+          : `${shippingOption.name} · ${shippingOption.deliveryTime}`}`,
       deliveryAddress,
       `Pagamento: ${paymentLabel}`,
       `Subtotal: ${money(subtotalInCents)}`,

@@ -23,7 +23,7 @@ type Product = {
 };
 type CartItem = { id: string; quantity: number };
 type ShippingOption = {
-  codigo: "LOCAL" | "TERCEIRIZADA";
+  codigo: string;
   nome: string;
   prazo: string;
   preco: number;
@@ -426,7 +426,7 @@ export default function Home() {
               <a className="button button-primary" href="#catalogo">Explorar o catálogo <span aria-hidden="true">↗</span></a>
               <Link className="button button-quiet" href="/cliente">Informar meu endereço</Link>
             </div>
-            <div className="hero-proof"><span>✦</span> Entrega por CEP na cidade <i /> Terceirizada sob consulta</div>
+            <div className="hero-proof"><span>✦</span> Entrega local por CEP <i /> Envio para outras cidades sob consulta</div>
           </div>
           <div className="hero-art" aria-hidden="true">
             <div className="orbit orbit-one" /><div className="orbit orbit-two" />
@@ -438,7 +438,7 @@ export default function Home() {
 
         <section className="value-strip" aria-label="Vantagens da loja">
           <div><span className="value-icon">01</span><span><strong>Seleção cuidadosa</strong><small>Qualidade em cada detalhe</small></span></div>
-          <div><span className="value-icon">02</span><span><strong>Entrega local</strong><small>Valor conforme seu CEP</small></span></div>
+          <div><span className="value-icon">02</span><span><strong>Entrega por CEP</strong><small>Local, Correios ou terceirizada</small></span></div>
           <div><span className="value-icon">03</span><span><strong>Compra simples</strong><small>Atendimento próximo e direto</small></span></div>
         </section>
 
@@ -467,7 +467,7 @@ export default function Home() {
         </section>
 
         <section className="shipping-section section-wrap" id="frete">
-          <div className="shipping-copy"><span className="eyebrow">ENTREGA POR CEP</span><h2>Descubra as opções<br />para o seu <em>endereço.</em></h2><p>Consulte as tarifas de entrega local na cidade da loja ou solicite uma cotação de entrega terceirizada.</p><div className="shipping-note"><span>✦</span> Não precisa entrar na conta para consultar o frete.</div></div>
+          <div className="shipping-copy"><span className="eyebrow">ENTREGA POR CEP</span><h2>Descubra as opções<br />para o seu <em>endereço.</em></h2><p>Consulte as tarifas de entrega local na cidade da loja e, para outros CEPs, as opções dos Correios quando disponíveis ou a cotação de entrega terceirizada pelo WhatsApp.</p><div className="shipping-note"><span>✦</span> Não precisa entrar na conta para consultar o frete.</div></div>
           <div className="shipping-card">
             <form onSubmit={calculateGuestShipping}>
               <label htmlFor="guest-cep">Digite seu CEP</label>

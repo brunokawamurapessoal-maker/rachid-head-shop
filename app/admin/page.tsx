@@ -2,6 +2,7 @@
 
 import { ChangeEvent, FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { rotuloMetodoEnvio } from "@/lib/shipping-shared";
 
 type Category = { id: string; name: string; icon: string; productCount: number };
 type Product = {
@@ -1348,7 +1349,7 @@ export default function AdminPage() {
                   <p><strong>Cliente:</strong> {selectedOrder.customerName} ({selectedOrder.customerEmail}, {selectedOrder.customerPhone})</p>
                   <p><strong>Endereço:</strong> {selectedOrder.address}, {selectedOrder.addressNumber} - {selectedOrder.neighborhood}, {selectedOrder.city} / {selectedOrder.state} (CEP: {selectedOrder.postalCode})</p>
                   {selectedOrder.deliveryReference ? <p><strong>Referência:</strong> {selectedOrder.deliveryReference}</p> : null}
-                  <p><strong>Método de Envio:</strong> {selectedOrder.shippingMethod} {selectedOrder.shippingPending ? "(Frete pendente)" : ""}</p>
+                  <p><strong>Método de Envio:</strong> {rotuloMetodoEnvio(selectedOrder.shippingMethod)} ({selectedOrder.shippingMethod}) {selectedOrder.shippingPending ? "(Frete pendente)" : ""}</p>
                   <p><strong>Pagamento:</strong> {selectedOrder.paymentMethod} {selectedOrder.cashChangeForInCents ? `(Troco para R$ ${(selectedOrder.cashChangeForInCents / 100).toFixed(2)})` : ""}</p>
                   <p><strong>Categoria:</strong> {selectedOrder.isTest ? "Teste" : "Pedido"}</p>
                   <p><strong>Status Atual:</strong> {statusLabel(selectedOrder.status)}</p>
