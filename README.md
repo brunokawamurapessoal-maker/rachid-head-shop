@@ -111,3 +111,20 @@ Até lá, fora da entrega local vale a terceirizada pelo WhatsApp.
 - `/api/cliente/*` — autenticação, perfil e histórico privado do cliente
 
 O arquivo `.env.example` documenta as variáveis disponíveis. Nunca publique valores reais de chaves ou credenciais.
+
+## Aplicativos instaláveis
+
+A loja, a área do cliente e o admin são três aplicativos instaláveis separados (PWA), cada um com nome, ícone e tela inicial próprios:
+
+| App | Endereço | Manifest |
+| --- | --- | --- |
+| Rachid (loja) | `/` | `public/manifest-loja.webmanifest` |
+| Rachid Cliente | `/cliente` | `public/manifest-cliente.webmanifest` |
+| Rachid Admin | `/admin` | `public/manifest-admin.webmanifest` |
+
+Como instalar:
+
+- **Android (Chrome):** abra o endereço do app desejado e toque em **Instalar aplicativo** (no topo da loja ou no botão flutuante do cliente/admin), ou use o menu do Chrome → **Instalar app**. Cada endereço instala um ícone separado na tela inicial.
+- **iPhone/iPad (Safari):** abra o endereço, toque em **Compartilhar** e depois em **Adicionar à Tela de Início**. Repita para cada app que quiser instalar.
+
+Os ícones (192/512, versões maskable e apple-touch 180 por app) são gerados no servidor pela rota `app/api/icones/[app]/route.tsx` (`/api/icones/<loja|cliente|admin>?size=180|192|512`, com `&maskable=1` para a versão maskable), sem arquivos binários no repositório. O service worker (`public/sw.js`) é network-first na navegação, cacheia só assets estáticos e nunca cacheia `/api/`.

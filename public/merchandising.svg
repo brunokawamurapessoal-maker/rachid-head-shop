@@ -22,14 +22,8 @@
     </filter>
     <!-- Símbolo de folha reutilizável -->
     <symbol id="leaf" viewBox="-60 -75 120 130">
-      <path d="M0,-70 C-5,-50 -18,-40 -22,-20 C-14,-22 -8,-18 0,-5 C8,-18 14,-22 22,-20 C18,-40 5,-50 0,-70Z" fill="url(#leafG)"/>
-      <path d="M-5,-42 C-20,-48 -40,-38 -48,-20 C-34,-22 -20,-20 -10,-10 C-8,-22 -6,-33 -5,-42Z" fill="url(#leafG)" opacity="0.9"/>
-      <path d="M5,-42 C20,-48 40,-38 48,-20 C34,-22 20,-20 10,-10 C8,-22 6,-33 5,-42Z" fill="url(#leafG)" opacity="0.9"/>
-      <path d="M-8,-22 C-28,-24 -55,-10 -58,12 C-42,6 -26,4 -14,10 C-10,-2 -8,-12 -8,-22Z" fill="url(#leafG)" opacity="0.85"/>
-      <path d="M8,-22 C28,-24 55,-10 58,12 C42,6 26,4 14,10 C10,-2 8,-12 8,-22Z" fill="url(#leafG)" opacity="0.85"/>
-      <path d="M-10,-2 C-30,2 -52,18 -50,40 C-36,30 -22,24 -12,24 C-10,14 -10,6 -10,-2Z" fill="url(#leafG)" opacity="0.8"/>
-      <path d="M10,-2 C30,2 52,18 50,40 C36,30 22,24 12,24 C10,14 10,6 10,-2Z" fill="url(#leafG)" opacity="0.8"/>
-      <rect x="-2" y="0" width="4" height="50" rx="2" fill="#2d6b1a"/>
+      <path d="M0,-68 C34,-38 38,28 0,62 C-38,28 -34,-38 0,-68Z" fill="url(#leafG)"/>
+      <line x1="0" y1="-54" x2="0" y2="50" stroke="#2d6b1a" stroke-width="4"/>
     </symbol>
   </defs>
 

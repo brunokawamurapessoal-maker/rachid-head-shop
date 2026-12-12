@@ -798,3 +798,22 @@ body::before { content: ""; position: fixed; z-index: 0; inset: 0; pointer-event
 @media (prefers-reduced-motion: reduce) {
   .hero::before, .hero::after, .hero-glow { animation: none !important; }
 }
+
+/* Apps instaláveis (loja/cliente/admin) */
+.instalar-app { position: relative; display: inline-flex; }
+.instalar-app-botao { white-space: nowrap; }
+.instalar-app-instrucao {
+  position: absolute; right: 0; top: calc(100% + 8px); z-index: 60;
+  width: min(280px, 80vw); padding: 12px 14px; border-radius: 16px;
+  background: var(--surface, #fffdf8); color: var(--ink, #243128);
+  border: 1px solid var(--line, #dce3d8); box-shadow: var(--shadow, 0 10px 30px rgba(63,93,74,.14));
+  font-size: 13px; line-height: 1.55;
+}
+.instalar-app-flutuante {
+  position: fixed; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom)); z-index: 55;
+}
+.instalar-app-flutuante .instalar-app-instrucao { top: auto; bottom: calc(100% + 8px); }
+.instalar-app-flutuante .instalar-app-botao {
+  background: var(--sage-deep, #3f5d4a); color: #fff; border-color: transparent;
+  box-shadow: 0 10px 30px rgba(63,93,74,.28);
+}

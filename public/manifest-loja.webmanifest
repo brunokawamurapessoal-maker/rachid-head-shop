@@ -1,0 +1,43 @@
+{
+  "name": "Rachid Head Shop",
+  "short_name": "Rachid",
+  "description": "Catálogo, pedidos e entrega local da Rachid Head Shop em Fortaleza.",
+  "lang": "pt-BR",
+  "dir": "ltr",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "theme_color": "#3F5D4A",
+  "background_color": "#F5F7F1",
+  "categories": [
+    "shopping"
+  ],
+  "icons": [
+    {
+      "src": "/api/icones/loja?size=192",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/api/icones/loja?size=512",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/api/icones/loja?size=192&maskable=1",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/api/icones/loja?size=512&maskable=1",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

@@ -4,6 +4,7 @@ import { FormEvent, useEffect, useMemo, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { QRCodeSVG } from "qrcode.react";
+import InstalarApp from "@/app/components/InstalarApp";
 
 type Category = { id: string; name: string; icon: string; count: number };
 type Product = {
@@ -407,6 +408,7 @@ export default function Home() {
           <a href="#sobre">Sobre</a>
         </nav>
         <div className="header-actions">
+          <InstalarApp nomeApp="Rachid" />
           <Link className="button button-outline customer-trigger" href="/cliente">{customerAuthenticated ? "Minha conta" : "Área do cliente"}</Link>
           <button className="button button-outline cart-trigger" onClick={() => setCartOpen(true)} aria-label={`Abrir carrinho, ${itemCount} itens`}>
             Carrinho <span className="cart-count">{itemCount}</span>
