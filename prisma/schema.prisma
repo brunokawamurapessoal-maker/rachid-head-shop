@@ -165,6 +165,10 @@ model DeliveryZone {
   /// gravam estes campos como nulos; a faixa antiga segue como fallback.
   postalCodeStart String?
   postalCodeEnd   String?
+  /// Distância de ida da loja até o bairro, em km (cadastro do Bruno).
+  /// Com distância + parâmetros da fórmula, o valor da entrega é o
+  /// resultado da fórmula; priceInCents fica como reserva/legado.
+  distanceKm      Float?
   priceInCents    Int
   active          Boolean  @default(true)
   createdAt       DateTime @default(now())

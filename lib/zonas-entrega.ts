@@ -3,9 +3,11 @@
  * Módulo puro (sem Prisma/banco), usado pela cotação, pela API do admin,
  * pelo painel de Entregas e pelos testes.
  *
- * Modelo atual (decisão do Bruno): o admin cadastra só bairro + valor. O
- * cliente digita o CEP, o sistema identifica o bairro (ViaCEP/BrasilAPI) e
- * busca o valor atribuído àquele bairro — sem CEP de entrada/saída.
+ * Modelo atual (decisão do Bruno): o admin cadastra bairro + distância de
+ * ida a partir da loja; o valor da entrega é o resultado da fórmula de
+ * frete sobre essa distância (priceInCents é só reserva/legado). O cliente
+ * digita o CEP, o sistema identifica o bairro (ViaCEP/BrasilAPI) e busca o
+ * cadastro daquele bairro — sem CEP de entrada/saída.
  * As funções de faixa/conflito/cobertura abaixo ficam apenas para o
  * fallback de transição das zonas antigas e para os testes.
  */
@@ -19,6 +21,8 @@ export type FaixaEntrega = {
   postalCodeStart?: string | null;
   postalCodeEnd?: string | null;
   priceInCents: number;
+  /** Distância de ida da loja ao bairro (km); nula nos cadastros antigos. */
+  distanceKm?: number | null;
   active: boolean;
 };
 

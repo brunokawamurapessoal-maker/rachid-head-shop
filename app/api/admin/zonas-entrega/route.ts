@@ -2,15 +2,19 @@ import { NextRequest, NextResponse } from "next/server";
 import { isSameOriginRequest, isValidAdminSession } from "@/lib/admin-auth";
 import { prisma } from "@/lib/prisma";
 import { bairroJaCadastrado, chaveBairro, normalizarBairro } from "@/lib/zonas-entrega";
+import { calcularFrete } from "@/lib/frete-distancia";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /**
- * Entregas por bairro: o admin cadastra só bairro + valor. O cliente digita
- * o CEP, o sistema identifica o bairro e busca o valor atribuído a ele.
- * Não há mais CEP de entrada/saída no cadastro; zonas antigas por faixa
- * continuam no banco e valem como fallback na cotação (transição).
+ * Entregas por bairro: o admin cadastra bairro + distância de ida a partir
+ * da loja (km); o valor da entrega é o resultado da fórmula de frete sobre
+ * essa distância. priceInCents é gravado como reserva coerente (o valor
+ * calculado no servidor) e segue valendo para cadastro antigo sem
+ * distância. Cliente antigo que manda só `price` continua funcionando.
+ * O cliente digita o CEP, o sistema identifica o bairro e busca o
+ * cadastro dele. Zonas antigas por faixa valem como fallback (transição).
  */
 
 function authorize(request: NextRequest) {
@@ -27,10 +31,24 @@ function parseZone(body: unknown) {
     : typeof input.name === "string" ? input.name : "";
   const name = rawName.trim().replace(/\s+/g, " ");
   const price = input.price;
+  const distanceKm = input.distanceKm;
   if (name.length < 2 || name.length > 80) return { error: "O nome do bairro deve ter de 2 a 80 caracteres." } as const;
   if (!normalizarBairro(name)) return { error: "Informe o nome do bairro." } as const;
-  if (typeof price !== "number" || !Number.isFinite(price) || price < 0 || price > 10000) {
+  if (
+    distanceKm !== undefined && distanceKm !== null &&
+    (typeof distanceKm !== "number" || !Number.isFinite(distanceKm) || distanceKm < 0 || distanceKm > 200)
+  ) {
+    return { error: "Informe a distância da loja até o bairro, entre 0 e 200 km." } as const;
+  }
+  if (
+    price !== undefined && price !== null &&
+    (typeof price !== "number" || !Number.isFinite(price) || price < 0 || price > 10000)
+  ) {
     return { error: "Informe um valor entre R$ 0,00 e R$ 10.000,00." } as const;
+  }
+  if ((distanceKm === undefined || distanceKm === null) &&
+      (price === undefined || price === null)) {
+    return { error: "Informe a distância da loja até o bairro (km)." } as const;
   }
   if (typeof input.active !== "boolean") return { error: "Informe se o bairro está ativo." } as const;
   return {
@@ -42,18 +60,65 @@ function parseZone(body: unknown) {
       // Cadastro novo é por bairro: sem CEP de entrada/saída.
       postalCodeStart: null,
       postalCodeEnd: null,
-      priceInCents: Math.round(price * 100),
+      distanceKm: typeof distanceKm === "number" ? distanceKm : null,
+      // Reserva: resolvida em resolverPrecoReserva (fórmula > price > existente).
+      priceInCents: typeof price === "number" ? Math.round(price * 100) : null,
       active: input.active,
     },
   } as const;
 }
+
+type ZonaParseada = NonNullable<ReturnType<typeof parseZone>["value"]>;
+
+/**
+ * Valor reserva gravado em priceInCents: com distância + parâmetros da
+ * fórmula, o calculado no servidor; sem parâmetros, o `price` enviado;
+ * sem nenhum dos dois, o valor já existente (edição). Null quando não há
+ * como definir — quem chama responde o erro em pt-BR.
+ */
+async function resolverPrecoReserva(
+  zona: ZonaParseada,
+  precoExistenteCentavos?: number,
+): Promise<number | null> {
+  if (zona.distanceKm !== null) {
+    const store = await prisma.storeSettings.findUnique({
+      where: { id: "main" },
+      select: {
+        vehicleConsumptionKmPerLiter: true,
+        fuelPriceInCents: true,
+        deliveryRoundTrip: true,
+        deliveryFixedFeeInCents: true,
+        deliveryMarginPercent: true,
+        deliveryMinimumFeeInCents: true,
+        deliveryRoundingInCents: true,
+      },
+    });
+    if (store?.vehicleConsumptionKmPerLiter && store.fuelPriceInCents) {
+      const calculo = calcularFrete({
+        distanciaKm: zona.distanceKm,
+        consumoKmPorLitro: store.vehicleConsumptionKmPerLiter,
+        precoCombustivelCentavos: store.fuelPriceInCents,
+        idaEVolta: store.deliveryRoundTrip,
+        taxaFixaCentavos: store.deliveryFixedFeeInCents,
+        margemPercentual: store.deliveryMarginPercent,
+        minimoCentavos: store.deliveryMinimumFeeInCents,
+        arredondamentoCentavos: store.deliveryRoundingInCents,
+      });
+      if (calculo) return calculo.totalCentavos;
+    }
+  }
+  return zona.priceInCents ?? precoExistenteCentavos ?? null;
+}
+
+const ERRO_SEM_PARAMETROS =
+  "Preencha o consumo do veículo e o preço do combustível no cálculo do frete para o valor sair da distância × fórmula.";
 
 /** Bairro já cadastrado (ativo ou não), nomeando o existente no 409. */
 async function duplicidade(bairro: string, excludeId?: string) {
   const zonas = await prisma.deliveryZone.findMany({
     select: {
       id: true, name: true, neighborhood: true,
-      postalCodeStart: true, postalCodeEnd: true, priceInCents: true, active: true,
+      postalCodeStart: true, postalCodeEnd: true, distanceKm: true, priceInCents: true, active: true,
     },
   });
   return bairroJaCadastrado(zonas, bairro, excludeId);
@@ -98,7 +163,9 @@ export async function POST(request: NextRequest) {
   try {
     const existente = await duplicidade(parsed.value.name);
     if (existente) return duplicidadeResponse(existente);
-    const zone = await prisma.deliveryZone.create({ data: parsed.value });
+    const priceInCents = await resolverPrecoReserva(parsed.value);
+    if (priceInCents === null) return NextResponse.json({ erro: ERRO_SEM_PARAMETROS }, { status: 400 });
+    const zone = await prisma.deliveryZone.create({ data: { ...parsed.value, priceInCents } });
     return NextResponse.json({ zone }, { status: 201 });
   } catch (error) {
     // Índice único parcial do bairro normalizado (corrida entre cadastros).
@@ -125,7 +192,17 @@ export async function PATCH(request: NextRequest) {
   try {
     const existente = await duplicidade(parsed.value.name, body.id);
     if (existente) return duplicidadeResponse(existente);
-    const zone = await prisma.deliveryZone.update({ where: { id: body.id }, data: parsed.value });
+    const atual = await prisma.deliveryZone.findUnique({
+      where: { id: body.id },
+      select: { priceInCents: true },
+    });
+    if (!atual) return NextResponse.json({ erro: "Bairro de entrega não encontrado." }, { status: 404 });
+    const priceInCents = await resolverPrecoReserva(parsed.value, atual.priceInCents);
+    if (priceInCents === null) return NextResponse.json({ erro: ERRO_SEM_PARAMETROS }, { status: 400 });
+    const zone = await prisma.deliveryZone.update({
+      where: { id: body.id },
+      data: { ...parsed.value, priceInCents },
+    });
     return NextResponse.json({ zone });
   } catch (error) {
     if (error && typeof error === "object" && "code" in error && error.code === "P2025") {
