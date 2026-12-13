@@ -1755,9 +1755,21 @@ export default function AdminPage() {
             </div>
 
             {zoneFormOpen ? (
-              <form className="admin-form" onSubmit={saveZone}>
+              <div
+                className="admin-form-modal-backdrop"
+                onMouseDown={(event) => {
+                  if (event.target === event.currentTarget) setZoneFormOpen(false);
+                }}
+              >
+              <form
+                className="admin-form admin-zone-dialog"
+                onSubmit={saveZone}
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="admin-zone-form-title"
+              >
                 <div className="admin-form-header">
-                  <h2>{zoneForm.id ? "Editar bairro" : "Novo bairro"}</h2>
+                  <h2 id="admin-zone-form-title">{zoneForm.id ? "Editar bairro" : "Novo bairro"}</h2>
                   <button type="button" className="button button-quiet" onClick={() => setZoneFormOpen(false)}>Fechar</button>
                 </div>
                 <div className="admin-form-grid">
@@ -1777,6 +1789,7 @@ export default function AdminPage() {
                   <button type="button" className="button button-outline" onClick={() => setZoneFormOpen(false)}>Cancelar</button>
                 </div>
               </form>
+              </div>
             ) : null}
 
             <form className="admin-form" onSubmit={saveBulkNeighborhoods}>
