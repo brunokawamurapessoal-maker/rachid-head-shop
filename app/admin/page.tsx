@@ -2,8 +2,11 @@
 
 import { ChangeEvent, FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { rotuloMetodoEnvio } from "@/lib/shipping-shared";
+import { BAIRROS_FORTALEZA } from "@/lib/bairros-fortaleza";
+import { ORIGEM_ENTREGA_PADRAO, calcularFrete } from "@/lib/frete-distancia";
 
-type Category = { id: string; name: string; icon: string };
+type Category = { id: string; name: string; icon: string; productCount: number };
 type Product = {
   id: string;
   name: string;
@@ -26,6 +29,7 @@ type Customer = { id: string; name: string; email: string; phone: string; create
 type Order = {
   id: string;
   status: string;
+  isTest: boolean;
   customerName: string;
   customerEmail: string;
   customerPhone: string;
@@ -83,12 +87,25 @@ type StoreSettings = {
   city: string;
   state: string;
   instagram: string;
+  // Cálculo automático do frete por distância (Entregas).
+  deliveryFormulaEnabled?: boolean;
+  deliveryOriginAddress?: string | null;
+  deliveryOriginPostalCode?: string | null;
+  vehicleConsumptionKmPerLiter?: number | null;
+  fuelPriceInCents?: number | null;
+  deliveryRoundTrip?: boolean;
+  deliveryFixedFeeInCents?: number;
+  deliveryMarginPercent?: number;
+  deliveryMinimumFeeInCents?: number;
+  deliveryRoundingInCents?: number;
 };
 type DeliveryZone = {
   id: string;
   name: string;
-  postalCodeStart: string;
-  postalCodeEnd: string;
+  neighborhood: string | null;
+  // Legado: faixa de CEP das zonas antigas (fallback na cotação).
+  postalCodeStart: string | null;
+  postalCodeEnd: string | null;
   priceInCents: number;
   active: boolean;
 };
@@ -134,8 +151,20 @@ const emptySettings: StoreSettings = {
   city: "Fortaleza",
   state: "CE",
   instagram: "",
+  deliveryFormulaEnabled: false,
+  deliveryOriginAddress: ORIGEM_ENTREGA_PADRAO.address,
+  deliveryOriginPostalCode: "60191-365",
+  vehicleConsumptionKmPerLiter: null,
+  fuelPriceInCents: null,
+  deliveryRoundTrip: true,
+  deliveryFixedFeeInCents: 0,
+  deliveryMarginPercent: 0,
+  deliveryMinimumFeeInCents: 0,
+  deliveryRoundingInCents: 50,
 };
-const emptyZone = { id: "", name: "", postalCodeStart: "", postalCodeEnd: "", price: "", active: true };
+const emptyZone = { id: "", name: "", price: "", active: true };
+const maxProductImageSize = 4 * 1024 * 1024;
+const allowedProductImageTypes = ["image/jpeg", "image/png", "image/webp", "image/avif"];
 
 const orderStatuses = [
   ["pendente", "Pendente"],
@@ -161,6 +190,76 @@ async function requestJson(url: string, init?: RequestInit) {
   return data;
 }
 
+async function prepareProductImage(file: File) {
+  if (allowedProductImageTypes.includes(file.type) && file.size <= maxProductImageSize) {
+    return file;
+  }
+  if (!file.type.startsWith("image/")) {
+    throw new Error(`O arquivo "${file.name}" não é uma imagem válida.`);
+  }
+
+  let image: CanvasImageSource;
+  let imageWidth: number;
+  let imageHeight: number;
+  let bitmap: ImageBitmap | undefined;
+  let objectUrl: string | undefined;
+  try {
+    if (typeof createImageBitmap === "function") {
+      bitmap = await createImageBitmap(file);
+      image = bitmap;
+      imageWidth = bitmap.width;
+      imageHeight = bitmap.height;
+    } else {
+      const sourceUrl = URL.createObjectURL(file);
+      objectUrl = sourceUrl;
+      const element = new Image();
+      await new Promise<void>((resolve, reject) => {
+        element.onload = () => resolve();
+        element.onerror = () => reject(new Error("Unsupported image format"));
+        element.src = sourceUrl;
+      });
+      image = element;
+      imageWidth = element.naturalWidth;
+      imageHeight = element.naturalHeight;
+    }
+  } catch {
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+    throw new Error(`Não foi possível processar "${file.name}". Escolha uma imagem JPEG, PNG, WebP ou AVIF.`);
+  }
+
+  try {
+    const maxDimension = 2048;
+    let scale = Math.min(1, maxDimension / Math.max(imageWidth, imageHeight));
+    let blob: Blob | null = null;
+    while (scale >= 0.25) {
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(imageWidth * scale));
+      canvas.height = Math.max(1, Math.round(imageHeight * scale));
+      const context = canvas.getContext("2d");
+      if (!context) throw new Error("Não foi possível preparar a imagem neste dispositivo.");
+      context.fillStyle = "#fff";
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+
+      for (const quality of [0.88, 0.72, 0.56]) {
+        blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", quality));
+        if (blob && blob.size <= maxProductImageSize) break;
+      }
+      if (blob && blob.size <= maxProductImageSize) break;
+      scale *= 0.75;
+    }
+
+    if (!blob || blob.size > maxProductImageSize) {
+      throw new Error(`A imagem "${file.name}" não pôde ser reduzida para até 4 MB.`);
+    }
+    const baseName = file.name.replace(/\.[^.]+$/, "") || "imagem";
+    return new File([blob], `${baseName}.jpg`, { type: "image/jpeg", lastModified: file.lastModified });
+  } finally {
+    bitmap?.close();
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+  }
+}
+
 export default function AdminPage() {
   const [configured, setConfigured] = useState<boolean | null>(null);
   const [authenticated, setAuthenticated] = useState(false);
@@ -168,6 +267,8 @@ export default function AdminPage() {
   const [password, setPassword] = useState("");
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
+  const [selectedProductIds, setSelectedProductIds] = useState<string[]>([]);
+  const [selectedCategoryIds, setSelectedCategoryIds] = useState<string[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [customerQuery, setCustomerQuery] = useState("");
@@ -181,7 +282,11 @@ export default function AdminPage() {
   const [deliveryZones, setDeliveryZones] = useState<DeliveryZone[]>([]);
   const [zoneForm, setZoneForm] = useState(emptyZone);
   const [zoneFormOpen, setZoneFormOpen] = useState(false);
+  const [bulkNeighborhoods, setBulkNeighborhoods] = useState("");
+  const [bulkPrice, setBulkPrice] = useState("");
+  const [exemploDistanciaKm, setExemploDistanciaKm] = useState("10");
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
+  const [orderCategoryFilter, setOrderCategoryFilter] = useState<"all" | "regular" | "test">("all");
   const [form, setForm] = useState<ProductForm>(emptyProduct);
   const [editingId, setEditingId] = useState("");
   const [formOpen, setFormOpen] = useState(false);
@@ -224,6 +329,19 @@ export default function AdminPage() {
       setError(loadError instanceof Error ? loadError.message : "Não foi possível carregar o painel.");
     } finally {
       setLoading(false);
+    }
+  }, []);
+
+  const refreshAlerts = useCallback(async () => {
+    try {
+      const [productsData, ordersData] = await Promise.all([
+        requestJson("/api/admin/produtos"),
+        requestJson("/api/admin/pedidos"),
+      ]);
+      setProducts(productsData.products);
+      setOrders(ordersData.orders);
+    } catch (refreshError) {
+      setError(refreshError instanceof Error ? refreshError.message : "Não foi possível atualizar as notificações.");
     }
   }, []);
 
@@ -312,12 +430,36 @@ export default function AdminPage() {
   }, [authenticated, loadSales]);
 
   useEffect(() => {
+    if (!authenticated) return;
+    const refreshVisibleAlerts = () => {
+      if (document.visibilityState === "visible") void refreshAlerts();
+    };
+    const interval = window.setInterval(refreshVisibleAlerts, 30_000);
+    document.addEventListener("visibilitychange", refreshVisibleAlerts);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", refreshVisibleAlerts);
+    };
+  }, [authenticated, refreshAlerts]);
+
+  useEffect(() => {
     if (authenticated && section === "customers") void loadCustomers(customerQuery);
   }, [authenticated, customerQuery, loadCustomers, section]);
 
   useEffect(() => {
-    if (formOpen) productFormRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-  }, [formOpen, editingId]);
+    if (!formOpen) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    productFormRef.current?.querySelector<HTMLInputElement>("input:not([type='checkbox'])")?.focus({ preventScroll: true });
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setFormOpen(false);
+    };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [formOpen]);
 
   async function login(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -346,6 +488,8 @@ export default function AdminPage() {
       await requestJson("/api/admin/auth", { method: "DELETE" });
       setAuthenticated(false);
       setProducts([]);
+      setSelectedProductIds([]);
+      setSelectedCategoryIds([]);
       setOrders([]);
       setCustomers([]);
       setCustomerCursor(null);
@@ -402,15 +546,6 @@ export default function AdminPage() {
       setError("Cada produto pode ter no máximo 10 imagens.");
       return;
     }
-    const maxFileSize = 4 * 1024 * 1024;
-    const allowedTypes = ["image/jpeg", "image/png", "image/webp", "image/avif"];
-    const invalidFile = files.find((file) => !allowedTypes.includes(file.type) || file.size > maxFileSize);
-    if (invalidFile) {
-      setError(invalidFile.size > maxFileSize
-        ? `A imagem "${invalidFile.name}" excede o limite de 4 MB.`
-        : `O arquivo "${invalidFile.name}" não é JPEG, PNG, WebP ou AVIF.`);
-      return;
-    }
 
     setUploadingImages(true);
     setError("");
@@ -418,8 +553,9 @@ export default function AdminPage() {
     let uploadedCount = 0;
     try {
       for (const file of files) {
+        const preparedFile = await prepareProductImage(file);
         const body = new FormData();
-        body.set("file", file);
+        body.set("file", preparedFile);
         const data = await requestJson("/api/admin/imagens", { method: "POST", body });
         setForm((current) => ({
           ...current,
@@ -503,33 +639,147 @@ export default function AdminPage() {
     setError("");
     setNotice("");
     try {
-      if (product.active) {
-        await requestJson(`/api/admin/produtos/${product.id}`, { method: "DELETE" });
-      } else {
-        await requestJson(`/api/admin/produtos/${product.id}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            name: product.name,
-            slug: product.slug,
-            description: product.description,
-            price: product.priceInCents / 100,
-            cost: product.costInCents === null ? null : product.costInCents / 100,
-            imageUrls: product.imageUrls,
-            stock: product.stock,
-            minStock: product.minStock,
-            badge: product.badge,
-            icon: product.icon,
-            categoryId: product.categoryId,
-            active: true,
-          }),
-        });
-      }
+      await requestJson(`/api/admin/produtos/${product.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: product.name,
+          slug: product.slug,
+          description: product.description,
+          price: product.priceInCents / 100,
+          cost: product.costInCents === null ? null : product.costInCents / 100,
+          imageUrls: product.imageUrls,
+          stock: product.stock,
+          minStock: product.minStock,
+          badge: product.badge,
+          icon: product.icon,
+          categoryId: product.categoryId,
+          active: !product.active,
+        }),
+      });
 
       setNotice(product.active ? "Produto desativado e removido da loja." : "Produto ativado e publicado na loja.");
       await Promise.all([loadDashboard(), loadSales()]);
     } catch (toggleError) {
       setError(toggleError instanceof Error ? toggleError.message : "Não foi possível alterar o produto.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function deleteProduct(product: Product) {
+    if (!window.confirm(`Excluir "${product.name}" permanentemente? Esta ação não pode ser desfeita.`)) return;
+
+    setLoading(true);
+    setError("");
+    setNotice("");
+    try {
+      await requestJson(`/api/admin/produtos/${product.id}`, { method: "DELETE" });
+      setSelectedProductIds((current) => current.filter((id) => id !== product.id));
+      if (editingId === product.id) {
+        setFormOpen(false);
+        setEditingId("");
+      }
+      setNotice("Produto excluído.");
+      await Promise.all([loadDashboard(), loadSales()]);
+    } catch (deleteError) {
+      setError(deleteError instanceof Error ? deleteError.message : "Não foi possível excluir o produto.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function deleteSelectedProducts() {
+    if (selectedProductIds.length < 2) return;
+    if (!window.confirm(`Excluir todos os ${selectedProductIds.length} produtos selecionados permanentemente? Esta ação não pode ser desfeita.`)) return;
+
+    setLoading(true);
+    setError("");
+    setNotice("");
+    try {
+      const data = await requestJson("/api/admin/produtos", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids: selectedProductIds }),
+      });
+      const deletedCount: number = data.deletedCount;
+      setSelectedProductIds([]);
+      if (editingId && selectedProductIds.includes(editingId)) {
+        setFormOpen(false);
+        setEditingId("");
+      }
+      setNotice(`${deletedCount} de ${selectedProductIds.length} produto(s) selecionado(s) excluído(s).`);
+      await Promise.all([loadDashboard(), loadSales()]);
+    } catch (deleteError) {
+      setError(deleteError instanceof Error ? deleteError.message : "Não foi possível excluir os produtos selecionados.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function deleteCategory(category: Category) {
+    if (category.productCount > 0) {
+      setError("Mova ou exclua os produtos desta categoria antes de removê-la.");
+      return;
+    }
+    if (!window.confirm(`Excluir a categoria "${category.name}" permanentemente?`)) return;
+
+    setLoading(true);
+    setError("");
+    setNotice("");
+    try {
+      await requestJson(`/api/admin/categorias/${category.id}`, { method: "DELETE" });
+      setCategories((current) => current.filter((item) => item.id !== category.id));
+      setSelectedCategoryIds((current) => current.filter((id) => id !== category.id));
+      setForm((current) => ({
+        ...current,
+        categoryId: current.categoryId === category.id
+          ? categories.find((item) => item.id !== category.id)?.id ?? ""
+          : current.categoryId,
+      }));
+      setNotice("Categoria excluída.");
+    } catch (deleteError) {
+      const message = deleteError instanceof Error ? deleteError.message : "Não foi possível excluir a categoria.";
+      await loadDashboard();
+      setError(message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function deleteSelectedCategories() {
+    if (selectedCategoryIds.length < 2) return;
+    if (categories.some((category) => selectedCategoryIds.includes(category.id) && category.productCount > 0)) {
+      setError("Remova da seleção as categorias que ainda têm produtos.");
+      return;
+    }
+    if (!window.confirm(`Excluir todas as ${selectedCategoryIds.length} categorias selecionadas permanentemente? Esta ação não pode ser desfeita.`)) return;
+
+    setLoading(true);
+    setError("");
+    setNotice("");
+    try {
+      const data = await requestJson("/api/admin/categorias", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids: selectedCategoryIds }),
+      });
+      const deletedCategoryIds = selectedCategoryIds;
+      const remainingCategories = categories.filter((category) => !deletedCategoryIds.includes(category.id));
+      const deletedCount: number = data.deletedCount;
+      setCategories(remainingCategories);
+      setSelectedCategoryIds([]);
+      setForm((current) => ({
+        ...current,
+        categoryId: deletedCategoryIds.includes(current.categoryId)
+          ? remainingCategories[0]?.id ?? ""
+          : current.categoryId,
+      }));
+      setNotice(`${deletedCount} de ${deletedCategoryIds.length} categoria(s) selecionada(s) excluída(s).`);
+    } catch (deleteError) {
+      const message = deleteError instanceof Error ? deleteError.message : "Não foi possível excluir as categorias selecionadas.";
+      await loadDashboard();
+      setError(message);
     } finally {
       setLoading(false);
     }
@@ -553,6 +803,51 @@ export default function AdminPage() {
     }
   }
 
+  async function updateOrderTestCategory(order: Order, isTest: boolean) {
+    const action = isTest ? "marcar este pedido como teste" : "remover a categoria de teste deste pedido";
+    if (!window.confirm(`Confirmar ${action}? ${isTest ? "Pedidos de teste podem ser excluídos permanentemente." : "O pedido ficará protegido contra exclusão."}`)) return;
+
+    setError("");
+    setNotice("");
+    try {
+      await requestJson("/api/admin/pedidos", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: order.id, isTest }),
+      });
+      setOrders((current) => current.map((item) => item.id === order.id ? { ...item, isTest } : item));
+      setSelectedOrder((current) => current?.id === order.id ? { ...current, isTest } : current);
+      setNotice(isTest ? "Pedido marcado como teste." : "Categoria de teste removida; pedido preservado.");
+      await loadSales();
+    } catch (categoryError) {
+      setError(categoryError instanceof Error ? categoryError.message : "Não foi possível alterar a categoria do pedido.");
+    }
+  }
+
+  async function deleteTestOrder(order: Order) {
+    if (!order.isTest) {
+      setError("Somente pedidos da categoria Teste podem ser excluídos.");
+      return;
+    }
+    if (!window.confirm(`Excluir o pedido de teste #${order.id.slice(-8).toUpperCase()} permanentemente? Esta ação não pode ser desfeita.`)) return;
+
+    setError("");
+    setNotice("");
+    try {
+      await requestJson("/api/admin/pedidos", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: order.id }),
+      });
+      setOrders((current) => current.filter((item) => item.id !== order.id));
+      setSelectedOrder((current) => current?.id === order.id ? null : current);
+      setNotice("Pedido de teste excluído; o estoque reservado foi restaurado quando aplicável.");
+      await loadSales();
+    } catch (deleteError) {
+      setError(deleteError instanceof Error ? deleteError.message : "Não foi possível excluir o pedido de teste.");
+    }
+  }
+
   async function saveCompany(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setLoading(true);
@@ -573,6 +868,34 @@ export default function AdminPage() {
     }
   }
 
+  async function saveDeliveryFormula() {
+    if (settings.deliveryFormulaEnabled &&
+      (!settings.vehicleConsumptionKmPerLiter || !settings.fuelPriceInCents)) {
+      setError("Para ativar o cálculo automático, preencha o consumo do veículo (km/L) e o preço do combustível (R$/L).");
+      return;
+    }
+    setLoading(true);
+    setError("");
+    setNotice("");
+    try {
+      const data = await requestJson("/api/admin/empresa", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...settings,
+          deliveryOriginAddress: settings.deliveryOriginAddress || ORIGEM_ENTREGA_PADRAO.address,
+          deliveryOriginPostalCode: settings.deliveryOriginPostalCode || "60191-365",
+        }),
+      });
+      setSettings(data.settings);
+      setNotice("Cálculo do frete salvo.");
+    } catch (saveError) {
+      setError(saveError instanceof Error ? saveError.message : "Não foi possível salvar o cálculo do frete.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
   function startZoneEdit(zone?: DeliveryZone) {
     setZoneFormOpen(true);
     setError("");
@@ -580,8 +903,6 @@ export default function AdminPage() {
     setZoneForm(zone ? {
       id: zone.id,
       name: zone.name,
-      postalCodeStart: zone.postalCodeStart,
-      postalCodeEnd: zone.postalCodeEnd,
       price: (zone.priceInCents / 100).toFixed(2),
       active: zone.active,
     } : { ...emptyZone });
@@ -596,8 +917,6 @@ export default function AdminPage() {
       id: zoneForm.id || undefined,
       zone: {
         name: zoneForm.name,
-        postalCodeStart: zoneForm.postalCodeStart,
-        postalCodeEnd: zoneForm.postalCodeEnd,
         price: Number(zoneForm.price.replace(",", ".")),
         active: zoneForm.active,
       },
@@ -609,10 +928,10 @@ export default function AdminPage() {
         body: JSON.stringify(zoneForm.id ? body : body.zone),
       });
       setZoneFormOpen(false);
-      setNotice(zoneForm.id ? "Faixa de CEP atualizada." : "Faixa de CEP cadastrada.");
+      setNotice(zoneForm.id ? "Bairro atualizado." : "Bairro cadastrado.");
       await loadDashboard();
     } catch (zoneError) {
-      setError(zoneError instanceof Error ? zoneError.message : "Não foi possível salvar a faixa de entrega.");
+      setError(zoneError instanceof Error ? zoneError.message : "Não foi possível salvar o bairro de entrega.");
     } finally {
       setLoading(false);
     }
@@ -630,20 +949,59 @@ export default function AdminPage() {
           id: zone.id,
           zone: {
             name: zone.name,
-            postalCodeStart: zone.postalCodeStart,
-            postalCodeEnd: zone.postalCodeEnd,
             price: zone.priceInCents / 100,
             active: !zone.active,
           },
         }),
       });
-      setNotice(zone.active ? "Faixa desativada." : "Faixa ativada.");
+      setNotice(zone.active ? "Bairro desativado." : "Bairro ativado.");
       await loadDashboard();
     } catch (zoneError) {
-      setError(zoneError instanceof Error ? zoneError.message : "Não foi possível atualizar a faixa.");
+      setError(zoneError instanceof Error ? zoneError.message : "Não foi possível atualizar o bairro.");
     } finally {
       setLoading(false);
     }
+  }
+
+  async function saveBulkNeighborhoods(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const names = [...new Set(
+      bulkNeighborhoods.split(/\r?\n/).map((line) => line.trim()).filter(Boolean),
+    )];
+    const price = Number(bulkPrice.replace(",", "."));
+    if (names.length === 0) {
+      setError("Cole pelo menos um bairro, um por linha.");
+      return;
+    }
+    if (!Number.isFinite(price) || price < 0) {
+      setError("Informe o valor padrão da entrega para esses bairros.");
+      return;
+    }
+    setLoading(true);
+    setError("");
+    setNotice("");
+    let created = 0;
+    let skipped = 0;
+    for (const name of names) {
+      try {
+        await requestJson("/api/admin/zonas-entrega", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name, price, active: true }),
+        });
+        created += 1;
+      } catch {
+        // Duplicado ou inválido: ignora e segue para o próximo da lista.
+        skipped += 1;
+      }
+    }
+    setLoading(false);
+    setBulkNeighborhoods("");
+    setNotice(
+      `${created} ${created === 1 ? "bairro cadastrado" : "bairros cadastrados"}` +
+      (skipped > 0 ? `; ${skipped} ignorado(s) por já existir(em) ou ser(em) inválido(s).` : "."),
+    );
+    await loadDashboard();
   }
 
   function statusLabel(status: string) {
@@ -661,10 +1019,12 @@ export default function AdminPage() {
           <span>{order.customerName}</span>
           <span>{order.city} — {order.state}</span>
           <span>{order.items.reduce((sum, item) => sum + item.quantity, 0)} itens</span>
+          <span className="admin-order-badge">{order.isTest ? "Teste" : "Pedido"}</span>
           <span className={`admin-order-badge status-${order.status}`}>{statusLabel(order.status)}</span>
         </div>
         <div className="admin-order-actions">
           <button className="button button-outline" onClick={() => setSelectedOrder(order)}>Ver detalhes</button>
+          {order.isTest ? <button className="button button-quiet" onClick={() => void deleteTestOrder(order)}>Excluir teste</button> : null}
           <label className="admin-order-status">Status
             <select value={order.status} onChange={(event) => void updateOrderStatus(order, event.target.value)}>
               {!orderStatuses.some(([value]) => value === order.status) ? <option value={order.status}>{order.status}</option> : null}
@@ -676,9 +1036,13 @@ export default function AdminPage() {
     );
   }
 
-  const productsForSection = section === "inventory"
-    ? products.filter((product) => product.active && product.stock <= product.minStock)
-    : products;
+  const shoppingListProducts = products.filter((product) => product.active && product.stock <= product.minStock);
+  const productsForSection = section === "inventory" ? shoppingListProducts : products;
+  const pendingOrders = orders.filter((order) => !order.isTest && order.status === "pendente");
+  const visibleOrders = orders.filter((order) => (
+    orderCategoryFilter === "all" ||
+    (orderCategoryFilter === "test" ? order.isTest : !order.isTest)
+  ));
 
   if (initializing) {
     return <main className="admin-screen"><p className="admin-muted">Verificando acesso...</p></main>;
@@ -720,6 +1084,20 @@ export default function AdminPage() {
     );
   }
 
+  const bairrosAtivos = deliveryZones.filter((zone) => zone.active);
+  const exemploFrete = settings.vehicleConsumptionKmPerLiter && settings.fuelPriceInCents
+    ? calcularFrete({
+        distanciaKm: Number(exemploDistanciaKm.replace(",", ".")) || 0,
+        consumoKmPorLitro: settings.vehicleConsumptionKmPerLiter,
+        precoCombustivelCentavos: settings.fuelPriceInCents,
+        idaEVolta: settings.deliveryRoundTrip ?? true,
+        taxaFixaCentavos: settings.deliveryFixedFeeInCents ?? 0,
+        margemPercentual: settings.deliveryMarginPercent ?? 0,
+        minimoCentavos: settings.deliveryMinimumFeeInCents ?? 0,
+        arredondamentoCentavos: settings.deliveryRoundingInCents ?? 50,
+      })
+    : null;
+
   return (
     <main className="admin-screen admin-dashboard">
       <header className="admin-header">
@@ -738,7 +1116,7 @@ export default function AdminPage() {
             ["orders", "▤", "Pedidos"],
             ["customers", "♙", "Clientes"],
             ["products", "◈", "Produtos"],
-            ["inventory", "▦", "Estoque"],
+            ["inventory", "▦", "Lista de compras"],
             ["delivery", "⌖", "Entregas"],
             ["revenue", "↗", "Receita"],
             ["company", "⚙", "Dados da empresa"],
@@ -749,7 +1127,8 @@ export default function AdminPage() {
               onClick={() => { setSection(id); setFormOpen(false); setError(""); setNotice(""); }}
             >
               <span aria-hidden="true">{icon}</span>{label}
-              {id === "orders" ? <small>{orders.length}</small> : null}
+              {id === "orders" && pendingOrders.length > 0 ? <small>{pendingOrders.length}</small> : null}
+              {id === "inventory" && shoppingListProducts.length > 0 ? <small>{shoppingListProducts.length}</small> : null}
             </button>
           ))}
           <div className="admin-sidebar-footer"><span className="admin-sidebar-dot" /> Loja online</div>
@@ -760,7 +1139,7 @@ export default function AdminPage() {
             <div><span className="eyebrow">PAINEL DA LOJA</span><h1>{({
               dashboard: "Visão geral",
               products: "Produtos",
-              inventory: "Estoque",
+              inventory: "Lista de compras",
               orders: "Pedidos",
               customers: "Clientes",
               delivery: "Entregas",
@@ -778,9 +1157,33 @@ export default function AdminPage() {
             <div className="admin-metric-grid">
               <article className="admin-metric-card"><span>Receita · {sales?.periodLabel ?? "período selecionado"}</span><strong>{money(sales?.revenueInCents ?? 0)}</strong><small>Pedidos registrados, sem cancelados e sem frete</small></article>
               <article className="admin-metric-card"><span>Lucro bruto estimado</span><strong>{sales?.grossProfitInCents === null || sales?.grossProfitInCents === undefined ? "Indisponível" : money(sales.grossProfitInCents)}</strong><small>{sales?.grossMarginPercent === null || sales?.grossMarginPercent === undefined ? `${sales?.missingCostQuantity ?? 0} item(ns) sem custo cadastrado` : `Margem de ${sales.grossMarginPercent}%`}</small></article>
-              <article className="admin-metric-card"><span>Pedidos recebidos</span><strong>{sales?.orderCount ?? 0}</strong><small>{orders.filter((order) => order.status === "pendente").length} aguardando confirmação</small></article>
+              <article className="admin-metric-card"><span>Pedidos recebidos</span><strong>{sales?.orderCount ?? 0}</strong><small>{orders.filter((order) => !order.isTest && order.status === "pendente").length} aguardando confirmação</small></article>
               <article className="admin-metric-card"><span>Produtos ativos</span><strong>{sales?.activeProducts ?? products.filter((product) => product.active).length}</strong><small>{sales?.lowStock ?? 0} com estoque baixo</small></article>
             </div>
+            <section className="admin-panel admin-notification-panel" aria-label="Notificações" aria-live="polite">
+              <div className="admin-panel-heading">
+                <div><h2>Notificações</h2><p>Pedidos novos e produtos que precisam de reposição.</p></div>
+              </div>
+              <div className="admin-notification-list">
+                {pendingOrders.length > 0 ? (
+                  <button type="button" className="admin-notification-link" onClick={() => setSection("orders")}>
+                    <span aria-hidden="true">●</span>
+                    <div><strong>{pendingOrders.length} pedido(s) aguardando confirmação</strong><small>Ver pedidos recebidos</small></div>
+                    <b aria-hidden="true">→</b>
+                  </button>
+                ) : null}
+                {shoppingListProducts.length > 0 ? (
+                  <button type="button" className="admin-notification-link" onClick={() => setSection("inventory")}>
+                    <span aria-hidden="true">▦</span>
+                    <div><strong>{shoppingListProducts.length} produto(s) na lista de compras</strong><small>Estoque no mínimo configurado ou abaixo</small></div>
+                    <b aria-hidden="true">→</b>
+                  </button>
+                ) : null}
+                {pendingOrders.length === 0 && shoppingListProducts.length === 0 ? (
+                  <p className="admin-muted">Nenhuma notificação no momento.</p>
+                ) : null}
+              </div>
+            </section>
             <div className="admin-dashboard-grid">
               <section className="admin-panel">
                 <div className="admin-panel-heading"><div><h2>Vendas · {sales?.periodLabel ?? "período selecionado"}</h2><p>Pedidos registrados, sem cancelados; valores sem frete.</p></div><button className="text-button" onClick={() => setSection("revenue")}>Ver receita →</button></div>
@@ -806,12 +1209,95 @@ export default function AdminPage() {
           <section className="admin-section">
             <div className="admin-toolbar">
               <button className="button button-primary" onClick={startCreate}>+ Novo produto</button>
+              {selectedProductIds.length > 1 ? (
+                <button className="button button-quiet" disabled={loading} onClick={() => void deleteSelectedProducts()}>
+                  Excluir todos ({selectedProductIds.length})
+                </button>
+              ) : null}
+            </div>
+
+            <div className="admin-toolbar">
+              <strong>Categorias</strong>
+              {selectedCategoryIds.length > 1 ? (
+                <button
+                  className="button button-quiet"
+                  disabled={loading || categories.some((category) => selectedCategoryIds.includes(category.id) && category.productCount > 0)}
+                  onClick={() => void deleteSelectedCategories()}
+                  title={categories.some((category) => selectedCategoryIds.includes(category.id) && category.productCount > 0)
+                    ? "Remova da seleção as categorias que ainda têm produtos."
+                    : undefined}
+                >
+                  Excluir todos ({selectedCategoryIds.length})
+                </button>
+              ) : null}
+            </div>
+            <div className="admin-table-wrapper">
+              <table className="admin-table">
+                <thead>
+                  <tr>
+                    <th className="admin-table-selection">
+                      <input
+                        type="checkbox"
+                        aria-label="Selecionar todas as categorias"
+                        checked={categories.length > 0 && categories.every((category) => selectedCategoryIds.includes(category.id))}
+                        onChange={(event) => setSelectedCategoryIds(event.target.checked ? categories.map((category) => category.id) : [])}
+                      />
+                    </th>
+                    <th>Categoria</th>
+                    <th>Produtos</th>
+                    <th>Ações</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {categories.map((category) => (
+                    <tr key={category.id}>
+                      <td className="admin-table-selection">
+                        <input
+                          type="checkbox"
+                          aria-label={`Selecionar categoria ${category.name}`}
+                          checked={selectedCategoryIds.includes(category.id)}
+                          onChange={(event) => setSelectedCategoryIds((current) => (
+                            event.target.checked
+                              ? [...current, category.id]
+                              : current.filter((id) => id !== category.id)
+                          ))}
+                        />
+                      </td>
+                      <td><strong>{category.icon} {category.name}</strong></td>
+                      <td>{category.productCount}</td>
+                      <td>
+                        <button
+                          className="button button-quiet"
+                          disabled={loading}
+                          onClick={() => void deleteCategory(category)}
+                          title={category.productCount > 0 ? "Exclua ou mova os produtos antes." : undefined}
+                        >
+                          Excluir categoria
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
 
             {formOpen ? (
-              <form className="admin-form" onSubmit={saveProduct} ref={productFormRef}>
+              <div
+                className="admin-form-modal-backdrop"
+                onMouseDown={(event) => {
+                  if (event.target === event.currentTarget) setFormOpen(false);
+                }}
+              >
+              <form
+                className="admin-form admin-product-dialog"
+                onSubmit={saveProduct}
+                ref={productFormRef}
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="admin-product-form-title"
+              >
                 <div className="admin-form-header">
-                  <h2>{editingId ? "Editar produto" : "Novo produto"}</h2>
+                  <h2 id="admin-product-form-title">{editingId ? "Editar produto" : "Novo produto"}</h2>
                   <button type="button" className="button button-quiet" onClick={() => setFormOpen(false)}>Fechar</button>
                 </div>
                 <div className="admin-form-grid">
@@ -873,8 +1359,9 @@ export default function AdminPage() {
                 </label>
 
                 <div className="admin-images-section">
-                  <label>Imagens do produto (URLs ou upload)</label>
-                  <input type="file" multiple accept="image/jpeg,image/png,image/webp,image/avif" onChange={uploadProductImages} disabled={uploadingImages} />
+                  <label>Imagens do produto (URLs ou fotos da galeria)</label>
+                  <input type="file" multiple accept="image/*" onChange={uploadProductImages} disabled={uploadingImages} />
+                  <p className="admin-muted">Selecione fotos da galeria. Imagens grandes e formatos do celular são convertidos automaticamente.</p>
                   {uploadingImages ? <p className="admin-muted">Enviando imagens...</p> : null}
                   <textarea rows={3} placeholder="Cole as URLs das imagens (uma por linha)" value={form.imageUrls} onChange={(e) => setForm((c) => ({ ...c, imageUrls: e.target.value }))} />
                   {form.imageUrls.trim() ? (
@@ -894,12 +1381,21 @@ export default function AdminPage() {
                   <button type="button" className="button button-outline" onClick={() => setFormOpen(false)}>Cancelar</button>
                 </div>
               </form>
+              </div>
             ) : null}
 
             <div className="admin-table-wrapper">
               <table className="admin-table">
                 <thead>
                   <tr>
+                    <th className="admin-table-selection">
+                      <input
+                        type="checkbox"
+                        aria-label="Selecionar todos os produtos"
+                        checked={products.length > 0 && products.every((product) => selectedProductIds.includes(product.id))}
+                        onChange={(event) => setSelectedProductIds(event.target.checked ? products.map((product) => product.id) : [])}
+                      />
+                    </th>
                     <th>Produto</th>
                     <th>Categoria</th>
                     <th>Preço</th>
@@ -913,6 +1409,18 @@ export default function AdminPage() {
                     const catName = categories.find((c) => c.id === product.categoryId)?.name ?? product.category?.name ?? "—";
                     return (
                       <tr key={product.id} className={product.active ? "" : "row-inactive"}>
+                        <td className="admin-table-selection">
+                          <input
+                            type="checkbox"
+                            aria-label={`Selecionar produto ${product.name}`}
+                            checked={selectedProductIds.includes(product.id)}
+                            onChange={(event) => setSelectedProductIds((current) => (
+                              event.target.checked
+                                ? [...current, product.id]
+                                : current.filter((id) => id !== product.id)
+                            ))}
+                          />
+                        </td>
                         <td><strong>{product.icon} {product.name}</strong><small>{product.slug}</small></td>
                         <td>{catName}</td>
                         <td>{money(product.priceInCents)}</td>
@@ -921,7 +1429,8 @@ export default function AdminPage() {
                         <td>
                           <div className="admin-row-actions">
                             <button className="button button-outline" onClick={() => startEdit(product)}>Editar</button>
-                            <button className="button button-quiet" onClick={() => toggleProduct(product)}>{product.active ? "Desativar" : "Ativar"}</button>
+                            <button className="button button-quiet" disabled={loading} onClick={() => toggleProduct(product)}>{product.active ? "Desativar" : "Ativar"}</button>
+                            <button className="button button-quiet" disabled={loading} onClick={() => void deleteProduct(product)}>Excluir</button>
                           </div>
                         </td>
                       </tr>
@@ -945,8 +1454,9 @@ export default function AdminPage() {
                   <p><strong>Cliente:</strong> {selectedOrder.customerName} ({selectedOrder.customerEmail}, {selectedOrder.customerPhone})</p>
                   <p><strong>Endereço:</strong> {selectedOrder.address}, {selectedOrder.addressNumber} - {selectedOrder.neighborhood}, {selectedOrder.city} / {selectedOrder.state} (CEP: {selectedOrder.postalCode})</p>
                   {selectedOrder.deliveryReference ? <p><strong>Referência:</strong> {selectedOrder.deliveryReference}</p> : null}
-                  <p><strong>Método de Envio:</strong> {selectedOrder.shippingMethod} {selectedOrder.shippingPending ? "(Frete pendente)" : ""}</p>
+                  <p><strong>Método de Envio:</strong> {rotuloMetodoEnvio(selectedOrder.shippingMethod)} ({selectedOrder.shippingMethod}) {selectedOrder.shippingPending ? "(Frete pendente)" : ""}</p>
                   <p><strong>Pagamento:</strong> {selectedOrder.paymentMethod} {selectedOrder.cashChangeForInCents ? `(Troco para R$ ${(selectedOrder.cashChangeForInCents / 100).toFixed(2)})` : ""}</p>
+                  <p><strong>Categoria:</strong> {selectedOrder.isTest ? "Teste" : "Pedido"}</p>
                   <p><strong>Status Atual:</strong> {statusLabel(selectedOrder.status)}</p>
                   
                   <h3>Itens do Pedido</h3>
@@ -971,13 +1481,40 @@ export default function AdminPage() {
                       {orderStatuses.map(([val, lbl]) => <option value={val} key={val}>{lbl}</option>)}
                     </select>
                   </label>
+                  <button
+                    type="button"
+                    className="button button-outline"
+                    onClick={() => void updateOrderTestCategory(selectedOrder, !selectedOrder.isTest)}
+                  >
+                    {selectedOrder.isTest ? "Manter como pedido normal" : "Marcar como teste"}
+                  </button>
+                  {selectedOrder.isTest ? (
+                    <button type="button" className="button button-quiet" onClick={() => void deleteTestOrder(selectedOrder)}>
+                      Excluir pedido de teste
+                    </button>
+                  ) : null}
                   <button type="button" className="button button-outline" onClick={() => setSelectedOrder(null)}>Fechar</button>
                 </div>
               </div>
             ) : (
-              <div className="admin-orders-list">
-                {orders.length === 0 ? <p className="admin-muted">Nenhum pedido recebido ainda.</p> : orders.map(orderCard)}
-              </div>
+              <>
+                <div className="admin-toolbar">
+                  <label className="admin-order-status">Categoria
+                    <select value={orderCategoryFilter} onChange={(event) => setOrderCategoryFilter(event.target.value as typeof orderCategoryFilter)}>
+                      <option value="all">Todos os pedidos</option>
+                      <option value="regular">Pedidos normais</option>
+                      <option value="test">Teste</option>
+                    </select>
+                  </label>
+                </div>
+                <div className="admin-orders-list">
+                  {orders.length === 0
+                    ? <p className="admin-muted">Nenhum pedido recebido ainda.</p>
+                    : visibleOrders.length === 0
+                      ? <p className="admin-muted">Nenhum pedido nesta categoria.</p>
+                      : visibleOrders.map(orderCard)}
+                </div>
+              </>
             )}
           </section>
         ) : null}
@@ -1027,8 +1564,14 @@ export default function AdminPage() {
         ) : null}
 
         {section === "inventory" ? (
-          <section className="admin-section">
-            <p className="admin-muted">Produtos ativos com estoque igual ou abaixo do mínimo configurado.</p>
+          <section className="admin-section admin-shopping-list-section">
+            <div className="admin-section-heading">
+              <div className="admin-shopping-list-heading"><h2>Lista de compras</h2><p>Produtos ativos com estoque no mínimo configurado ou abaixo.</p></div>
+              <div className="admin-shopping-list-actions">
+                <button className="button button-outline" onClick={() => window.print()}>Exportar PDF</button>
+                <small>Na janela de impressão, escolha “Salvar como PDF”.</small>
+              </div>
+            </div>
             <div className="admin-table-wrapper">
               <table className="admin-table">
                 <thead>
@@ -1064,56 +1607,245 @@ export default function AdminPage() {
         {section === "delivery" ? (
           <section className="admin-section">
             <div className="admin-toolbar">
-              <button className="button button-primary" onClick={() => startZoneEdit()}>+ Nova Faixa de CEP / Entrega</button>
+              <button className="button button-primary" onClick={() => startZoneEdit()}>+ Novo bairro / entrega</button>
+            </div>
+
+            <div className="admin-panel">
+              <div className="admin-panel-heading">
+                <div>
+                  <h2>Entrega local por bairro</h2>
+                  <p>
+                    {bairrosAtivos.length} {bairrosAtivos.length === 1 ? "bairro ativo cadastrado" : "bairros ativos cadastrados"}.
+                    O cliente digita o CEP e o sistema identifica o bairro. Com o cálculo automático ligado,
+                    o valor vem da distância a partir da loja, para qualquer bairro de Fortaleza;
+                    o valor manual de cada bairro fica como reserva. Bairro desativado não recebe entrega local.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="admin-form">
+              <div className="admin-form-header">
+                <h2>Cálculo do frete</h2>
+              </div>
+              <p className="admin-muted">
+                Fórmula a partir do endereço da loja: distância até o cliente
+                {settings.deliveryRoundTrip ?? true ? " (ida e volta)" : " (só ida)"} ÷ consumo do veículo
+                × preço do combustível, mais taxa fixa e margem, respeitando o valor mínimo.
+                Preencha o consumo e o preço do combustível e ative para valer na loja.
+              </p>
+              <div className="admin-form-grid">
+                <label className="admin-checkbox-label">
+                  <input
+                    type="checkbox"
+                    checked={settings.deliveryFormulaEnabled ?? false}
+                    onChange={(e) => setSettings((c) => ({ ...c, deliveryFormulaEnabled: e.target.checked }))}
+                  />
+                  Ativar cálculo automático
+                </label>
+                <label className="admin-checkbox-label">
+                  <input
+                    type="checkbox"
+                    checked={settings.deliveryRoundTrip ?? true}
+                    onChange={(e) => setSettings((c) => ({ ...c, deliveryRoundTrip: e.target.checked }))}
+                  />
+                  Cobrar ida e volta
+                </label>
+                <label>Endereço de origem
+                  <input
+                    value={settings.deliveryOriginAddress ?? ORIGEM_ENTREGA_PADRAO.address}
+                    onChange={(e) => setSettings((c) => ({ ...c, deliveryOriginAddress: e.target.value }))}
+                    placeholder={ORIGEM_ENTREGA_PADRAO.address}
+                  />
+                </label>
+                <label>CEP de origem
+                  <input
+                    value={settings.deliveryOriginPostalCode ?? "60191-365"}
+                    onChange={(e) => setSettings((c) => ({ ...c, deliveryOriginPostalCode: e.target.value }))}
+                    placeholder="60191-365"
+                    inputMode="numeric"
+                  />
+                </label>
+                <label>Consumo do veículo (km/L)
+                  <input
+                    type="number" min="1" max="50" step="0.1" inputMode="decimal"
+                    value={settings.vehicleConsumptionKmPerLiter ?? ""}
+                    onChange={(e) => setSettings((c) => ({
+                      ...c,
+                      vehicleConsumptionKmPerLiter: e.target.value === "" ? null : Number(e.target.value),
+                    }))}
+                    placeholder="Ex: 12"
+                  />
+                </label>
+                <label>Preço do combustível (R$/L)
+                  <input
+                    type="number" min="0.01" max="50" step="0.01" inputMode="decimal"
+                    value={settings.fuelPriceInCents ? settings.fuelPriceInCents / 100 : ""}
+                    onChange={(e) => setSettings((c) => ({
+                      ...c,
+                      fuelPriceInCents: e.target.value === "" ? null : Math.round(Number(e.target.value) * 100),
+                    }))}
+                    placeholder="Ex: 5,89"
+                  />
+                </label>
+                <label>Taxa fixa (R$)
+                  <input
+                    type="number" min="0" step="0.50" inputMode="decimal"
+                    value={(settings.deliveryFixedFeeInCents ?? 0) / 100}
+                    onChange={(e) => setSettings((c) => ({
+                      ...c,
+                      deliveryFixedFeeInCents: Math.round((Number(e.target.value) || 0) * 100),
+                    }))}
+                  />
+                </label>
+                <label>Margem (%)
+                  <input
+                    type="number" min="0" max="500" step="1" inputMode="decimal"
+                    value={settings.deliveryMarginPercent ?? 0}
+                    onChange={(e) => setSettings((c) => ({
+                      ...c,
+                      deliveryMarginPercent: Number(e.target.value) || 0,
+                    }))}
+                  />
+                </label>
+                <label>Valor mínimo (R$)
+                  <input
+                    type="number" min="0" step="0.50" inputMode="decimal"
+                    value={(settings.deliveryMinimumFeeInCents ?? 0) / 100}
+                    onChange={(e) => setSettings((c) => ({
+                      ...c,
+                      deliveryMinimumFeeInCents: Math.round((Number(e.target.value) || 0) * 100),
+                    }))}
+                  />
+                </label>
+                <label>Arredondamento
+                  <select
+                    value={settings.deliveryRoundingInCents ?? 50}
+                    onChange={(e) => setSettings((c) => ({
+                      ...c,
+                      deliveryRoundingInCents: Number(e.target.value),
+                    }))}
+                  >
+                    <option value={10}>R$ 0,10</option>
+                    <option value={50}>R$ 0,50</option>
+                    <option value={100}>R$ 1,00</option>
+                  </select>
+                </label>
+                <label>Exemplo: destino a quantos km?
+                  <input
+                    type="number" min="0" step="0.5" inputMode="decimal"
+                    value={exemploDistanciaKm}
+                    onChange={(e) => setExemploDistanciaKm(e.target.value)}
+                  />
+                </label>
+              </div>
+              <p className="admin-muted">
+                {exemploFrete
+                  ? `Exemplo ao vivo: ${exemploFrete.distanciaKm.toLocaleString("pt-BR")} km de ida = ` +
+                    `${exemploFrete.kmConsiderados.toLocaleString("pt-BR")} km considerados, ` +
+                    `${exemploFrete.litros.toLocaleString("pt-BR", { maximumFractionDigits: 2 })} L, ` +
+                    `combustível ${money(exemploFrete.custoCombustivelCentavos)} → frete de ${money(exemploFrete.totalCentavos)}.`
+                  : "Preencha o consumo do veículo e o preço do combustível para ver o exemplo ao vivo da fórmula."}
+              </p>
+              <div className="admin-form-actions">
+                <button type="button" className="button button-primary" disabled={loading} onClick={() => void saveDeliveryFormula()}>
+                  {loading ? "Salvando..." : "Salvar cálculo do frete"}
+                </button>
+              </div>
             </div>
 
             {zoneFormOpen ? (
-              <form className="admin-form" onSubmit={saveZone}>
+              <div
+                className="admin-form-modal-backdrop"
+                onMouseDown={(event) => {
+                  if (event.target === event.currentTarget) setZoneFormOpen(false);
+                }}
+              >
+              <form
+                className="admin-form admin-zone-dialog"
+                onSubmit={saveZone}
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="admin-zone-form-title"
+              >
                 <div className="admin-form-header">
-                  <h2>{zoneForm.id ? "Editar Faixa de Entrega" : "Nova Faixa de Entrega"}</h2>
+                  <h2 id="admin-zone-form-title">{zoneForm.id ? "Editar bairro" : "Novo bairro"}</h2>
                   <button type="button" className="button button-quiet" onClick={() => setZoneFormOpen(false)}>Fechar</button>
                 </div>
                 <div className="admin-form-grid">
-                  <label>Nome da Região / Bairro
-                    <input required value={zoneForm.name} onChange={(e) => setZoneForm((c) => ({ ...c, name: e.target.value }))} placeholder="Ex: Centro / Fortaleza" />
+                  <label>Bairro
+                    <input required value={zoneForm.name} onChange={(e) => setZoneForm((c) => ({ ...c, name: e.target.value }))} placeholder="Ex: Aldeota" />
                   </label>
-                  <label>CEP Inicial
-                    <input required maxLength={9} value={zoneForm.postalCodeStart} onChange={(e) => setZoneForm((c) => ({ ...c, postalCodeStart: e.target.value }))} placeholder="60000000" />
-                  </label>
-                  <label>CEP Final
-                    <input required maxLength={9} value={zoneForm.postalCodeEnd} onChange={(e) => setZoneForm((c) => ({ ...c, postalCodeEnd: e.target.value }))} placeholder="60099999" />
-                  </label>
-                  <label>Preço do Frete (R$)
+                  <label>Valor da entrega (R$)
                     <input required value={zoneForm.price} onChange={(e) => setZoneForm((c) => ({ ...c, price: e.target.value }))} placeholder="10,00" />
                   </label>
                   <label className="admin-checkbox-label">
                     <input type="checkbox" checked={zoneForm.active} onChange={(e) => setZoneForm((c) => ({ ...c, active: e.target.checked }))} />
-                    Zona ativa
+                    Bairro ativo
                   </label>
                 </div>
                 <div className="admin-form-actions">
-                  <button className="button button-primary" disabled={loading}>{loading ? "Salvando..." : "Salvar faixa"}</button>
+                  <button className="button button-primary" disabled={loading}>{loading ? "Salvando..." : "Salvar bairro"}</button>
                   <button type="button" className="button button-outline" onClick={() => setZoneFormOpen(false)}>Cancelar</button>
                 </div>
               </form>
+              </div>
             ) : null}
+
+            <form className="admin-form" onSubmit={saveBulkNeighborhoods}>
+              <div className="admin-form-header">
+                <h2>Cadastrar vários bairros de uma vez</h2>
+              </div>
+              <div className="admin-form-grid">
+                <label>Bairros, um por linha
+                  <textarea
+                    rows={6}
+                    value={bulkNeighborhoods}
+                    onChange={(e) => setBulkNeighborhoods(e.target.value)}
+                    placeholder={"Aldeota\nCentro\nMeireles"}
+                  />
+                </label>
+                <label>Valor padrão (R$)
+                  <input required value={bulkPrice} onChange={(e) => setBulkPrice(e.target.value)} placeholder="10,00" />
+                </label>
+              </div>
+              <p className="admin-muted">
+                Todos entram ativos com o valor padrão; depois é só editar os que tiverem preço diferente.
+                Bairros já cadastrados são ignorados. A lista pronta vem dos bairros oficiais de Fortaleza
+                do SIMDA/Prefeitura ({BAIRROS_FORTALEZA.length} bairros).
+              </p>
+              <div className="admin-form-actions">
+                <button
+                  type="button"
+                  className="button button-outline"
+                  disabled={loading}
+                  onClick={() => setBulkNeighborhoods(BAIRROS_FORTALEZA.join("\n"))}
+                >
+                  Preencher com os bairros de Fortaleza
+                </button>
+                <button className="button button-primary" disabled={loading}>{loading ? "Cadastrando..." : "Adicionar todos"}</button>
+              </div>
+            </form>
 
             <div className="admin-table-wrapper">
               <table className="admin-table">
                 <thead>
                   <tr>
-                    <th>Região</th>
-                    <th>Faixa de CEP</th>
-                    <th>Valor do Frete</th>
-                    <th>Status</th>
+                    <th>Bairro</th>
+                    <th>Valor manual (reserva)</th>
+                    <th>Ativo</th>
                     <th>Ações</th>
                   </tr>
                 </thead>
                 <tbody>
                   {deliveryZones.map((zone) => (
                     <tr key={zone.id}>
-                      <td><strong>{zone.name}</strong></td>
-                      <td>{zone.postalCodeStart} até {zone.postalCodeEnd}</td>
+                      <td>
+                        <strong>{zone.name}</strong>
+                        {!zone.neighborhood && zone.postalCodeStart ? (
+                          <small className="admin-muted"> · cadastro antigo por faixa de CEP</small>
+                        ) : null}
+                      </td>
                       <td>{money(zone.priceInCents)}</td>
                       <td>{zone.active ? "Ativo" : "Inativo"}</td>
                       <td>
@@ -1125,7 +1857,7 @@ export default function AdminPage() {
                     </tr>
                   ))}
                   {deliveryZones.length === 0 ? (
-                    <tr><td colSpan={5} className="admin-muted">Nenhuma zona de entrega cadastrada.</td></tr>
+                    <tr><td colSpan={4} className="admin-muted">Nenhum bairro cadastrado. Cadastre o primeiro bairro ou vários de uma vez acima.</td></tr>
                   ) : null}
                 </tbody>
               </table>
@@ -1191,7 +1923,7 @@ export default function AdminPage() {
 
         {section === "company" ? (
           <section className="admin-section">
-            <form className="admin-form" onSubmit={saveCompany}>
+            <form className="admin-form admin-company-form" onSubmit={saveCompany}>
               <h2>Configurações da Loja e Dados da Empresa</h2>
               <div className="admin-form-grid">
                 <label>Nome Fantasia
