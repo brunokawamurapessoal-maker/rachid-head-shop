@@ -106,6 +106,8 @@ type DeliveryZone = {
   // Legado: faixa de CEP das zonas antigas (fallback na cotação).
   postalCodeStart: string | null;
   postalCodeEnd: string | null;
+  /** Distância de ida da loja ao bairro (km); null no cadastro antigo. */
+  distanceKm: number | null;
   priceInCents: number;
   active: boolean;
 };
@@ -162,7 +164,7 @@ const emptySettings: StoreSettings = {
   deliveryMinimumFeeInCents: 0,
   deliveryRoundingInCents: 50,
 };
-const emptyZone = { id: "", name: "", price: "", active: true };
+const emptyZone = { id: "", name: "", distance: "", price: "", active: true };
 const maxProductImageSize = 4 * 1024 * 1024;
 const allowedProductImageTypes = ["image/jpeg", "image/png", "image/webp", "image/avif"];
 
@@ -283,7 +285,7 @@ export default function AdminPage() {
   const [zoneForm, setZoneForm] = useState(emptyZone);
   const [zoneFormOpen, setZoneFormOpen] = useState(false);
   const [bulkNeighborhoods, setBulkNeighborhoods] = useState("");
-  const [bulkPrice, setBulkPrice] = useState("");
+  const [bulkDistance, setBulkDistance] = useState("");
   const [exemploDistanciaKm, setExemploDistanciaKm] = useState("10");
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
   const [orderCategoryFilter, setOrderCategoryFilter] = useState<"all" | "regular" | "test">("all");
@@ -903,6 +905,11 @@ export default function AdminPage() {
     setZoneForm(zone ? {
       id: zone.id,
       name: zone.name,
+      // Cadastro antigo sem distância: campo vazio para ele preencher,
+      // sem inventar distância a partir do preço. price guarda a reserva.
+      distance: zone.distanceKm !== null && zone.distanceKm !== undefined
+        ? String(zone.distanceKm).replace(".", ",")
+        : "",
       price: (zone.priceInCents / 100).toFixed(2),
       active: zone.active,
     } : { ...emptyZone });
@@ -913,11 +920,23 @@ export default function AdminPage() {
     setLoading(true);
     setError("");
     setNotice("");
+    const distanciaTexto = zoneForm.distance.trim().replace(",", ".");
+    const distanceKm = distanciaTexto === "" ? null : Number(distanciaTexto);
+    if (distanceKm !== null && (!Number.isFinite(distanceKm) || distanceKm < 0 || distanceKm > 200)) {
+      setError("Informe a distância da loja até o bairro, entre 0 e 200 km.");
+      setLoading(false);
+      return;
+    }
     const body = {
       id: zoneForm.id || undefined,
       zone: {
         name: zoneForm.name,
-        price: Number(zoneForm.price.replace(",", ".")),
+        distanceKm,
+        // Sem distância, manda a reserva antiga; com distância, o valor
+        // sai da fórmula no servidor.
+        ...(distanceKm === null && zoneForm.price
+          ? { price: Number(zoneForm.price.replace(",", ".")) }
+          : {}),
         active: zoneForm.active,
       },
     };
@@ -949,6 +968,7 @@ export default function AdminPage() {
           id: zone.id,
           zone: {
             name: zone.name,
+            distanceKm: zone.distanceKm ?? null,
             price: zone.priceInCents / 100,
             active: !zone.active,
           },
@@ -968,13 +988,13 @@ export default function AdminPage() {
     const names = [...new Set(
       bulkNeighborhoods.split(/\r?\n/).map((line) => line.trim()).filter(Boolean),
     )];
-    const price = Number(bulkPrice.replace(",", "."));
+    const distanceKm = Number(bulkDistance.replace(",", "."));
     if (names.length === 0) {
       setError("Cole pelo menos um bairro, um por linha.");
       return;
     }
-    if (!Number.isFinite(price) || price < 0) {
-      setError("Informe o valor padrão da entrega para esses bairros.");
+    if (!Number.isFinite(distanceKm) || distanceKm < 0 || distanceKm > 200) {
+      setError("Informe a distância padrão da loja até esses bairros, entre 0 e 200 km.");
       return;
     }
     setLoading(true);
@@ -987,7 +1007,7 @@ export default function AdminPage() {
         await requestJson("/api/admin/zonas-entrega", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ name, price, active: true }),
+          body: JSON.stringify({ name, distanceKm, active: true }),
         });
         created += 1;
       } catch {
@@ -1085,6 +1105,28 @@ export default function AdminPage() {
   }
 
   const bairrosAtivos = deliveryZones.filter((zone) => zone.active);
+  const parametrosFormulaProntos = Boolean(
+    settings.vehicleConsumptionKmPerLiter && settings.fuelPriceInCents,
+  );
+  const valorCalculado = (distanciaKm: number | null | undefined) =>
+    parametrosFormulaProntos && distanciaKm !== null && distanciaKm !== undefined
+      ? calcularFrete({
+          distanciaKm,
+          consumoKmPorLitro: settings.vehicleConsumptionKmPerLiter as number,
+          precoCombustivelCentavos: settings.fuelPriceInCents as number,
+          idaEVolta: settings.deliveryRoundTrip ?? true,
+          taxaFixaCentavos: settings.deliveryFixedFeeInCents ?? 0,
+          margemPercentual: settings.deliveryMarginPercent ?? 0,
+          minimoCentavos: settings.deliveryMinimumFeeInCents ?? 0,
+          arredondamentoCentavos: settings.deliveryRoundingInCents ?? 50,
+        })
+      : null;
+  const distanciaFormKm = zoneForm.distance.trim() === ""
+    ? null
+    : Number(zoneForm.distance.trim().replace(",", "."));
+  const valorFormCalculado = distanciaFormKm !== null && Number.isFinite(distanciaFormKm)
+    ? valorCalculado(distanciaFormKm)
+    : null;
   const exemploFrete = settings.vehicleConsumptionKmPerLiter && settings.fuelPriceInCents
     ? calcularFrete({
         distanciaKm: Number(exemploDistanciaKm.replace(",", ".")) || 0,
@@ -1616,9 +1658,10 @@ export default function AdminPage() {
                   <h2>Entrega local por bairro</h2>
                   <p>
                     {bairrosAtivos.length} {bairrosAtivos.length === 1 ? "bairro ativo cadastrado" : "bairros ativos cadastrados"}.
-                    O cliente digita o CEP e o sistema identifica o bairro. Com o cálculo automático ligado,
-                    o valor vem da distância a partir da loja, para qualquer bairro de Fortaleza;
-                    o valor manual de cada bairro fica como reserva. Bairro desativado não recebe entrega local.
+                    O cliente digita o CEP e o sistema identifica o bairro. Cada bairro cadastrado tem a
+                    distância de ida a partir da loja, e o valor da entrega é o resultado dessa distância
+                    × fórmula do cálculo do frete. A caixinha de cálculo automático controla só a distância
+                    por rota para bairro sem cadastro. Bairro desativado não recebe entrega local.
                   </p>
                 </div>
               </div>
@@ -1632,7 +1675,8 @@ export default function AdminPage() {
                 Fórmula a partir do endereço da loja: distância até o cliente
                 {settings.deliveryRoundTrip ?? true ? " (ida e volta)" : " (só ida)"} ÷ consumo do veículo
                 × preço do combustível, mais taxa fixa e margem, respeitando o valor mínimo.
-                Preencha o consumo e o preço do combustível e ative para valer na loja.
+                Preencha o consumo e o preço do combustível: bairro com distância cadastrada usa a
+                fórmula sempre; ative o cálculo automático para valer também, por rota, em bairro sem cadastro.
               </p>
               <div className="admin-form-grid">
                 <label className="admin-checkbox-label">
@@ -1755,28 +1799,48 @@ export default function AdminPage() {
             </div>
 
             {zoneFormOpen ? (
-              <form className="admin-form" onSubmit={saveZone}>
+              <div
+                className="admin-form-modal-backdrop"
+                onMouseDown={(event) => {
+                  if (event.target === event.currentTarget) setZoneFormOpen(false);
+                }}
+              >
+              <form
+                className="admin-form admin-zone-dialog"
+                onSubmit={saveZone}
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="admin-zone-form-title"
+              >
                 <div className="admin-form-header">
-                  <h2>{zoneForm.id ? "Editar bairro" : "Novo bairro"}</h2>
+                  <h2 id="admin-zone-form-title">{zoneForm.id ? "Editar bairro" : "Novo bairro"}</h2>
                   <button type="button" className="button button-quiet" onClick={() => setZoneFormOpen(false)}>Fechar</button>
                 </div>
                 <div className="admin-form-grid">
                   <label>Bairro
                     <input required value={zoneForm.name} onChange={(e) => setZoneForm((c) => ({ ...c, name: e.target.value }))} placeholder="Ex: Aldeota" />
                   </label>
-                  <label>Valor da entrega (R$)
-                    <input required value={zoneForm.price} onChange={(e) => setZoneForm((c) => ({ ...c, price: e.target.value }))} placeholder="10,00" />
+                  <label>Distância da loja (km)
+                    <input required inputMode="decimal" value={zoneForm.distance} onChange={(e) => setZoneForm((c) => ({ ...c, distance: e.target.value }))} placeholder="Ex: 5,5" />
                   </label>
                   <label className="admin-checkbox-label">
                     <input type="checkbox" checked={zoneForm.active} onChange={(e) => setZoneForm((c) => ({ ...c, active: e.target.checked }))} />
                     Bairro ativo
                   </label>
                 </div>
+                <p className="admin-muted">
+                  {valorFormCalculado
+                    ? `Valor calculado: ${money(valorFormCalculado.totalCentavos)} (distância × fórmula do cálculo do frete).`
+                    : parametrosFormulaProntos
+                      ? "Informe a distância para ver o valor calculado pela fórmula."
+                      : "Preencha o consumo do veículo e o preço do combustível no cálculo do frete para o valor sair da distância × fórmula."}
+                </p>
                 <div className="admin-form-actions">
                   <button className="button button-primary" disabled={loading}>{loading ? "Salvando..." : "Salvar bairro"}</button>
                   <button type="button" className="button button-outline" onClick={() => setZoneFormOpen(false)}>Cancelar</button>
                 </div>
               </form>
+              </div>
             ) : null}
 
             <form className="admin-form" onSubmit={saveBulkNeighborhoods}>
@@ -1792,12 +1856,13 @@ export default function AdminPage() {
                     placeholder={"Aldeota\nCentro\nMeireles"}
                   />
                 </label>
-                <label>Valor padrão (R$)
-                  <input required value={bulkPrice} onChange={(e) => setBulkPrice(e.target.value)} placeholder="10,00" />
+                <label>Distância padrão (km)
+                  <input required inputMode="decimal" value={bulkDistance} onChange={(e) => setBulkDistance(e.target.value)} placeholder="Ex: 5,5" />
                 </label>
               </div>
               <p className="admin-muted">
-                Todos entram ativos com o valor padrão; depois é só editar os que tiverem preço diferente.
+                Todos entram ativos com essa distância padrão, e o valor de cada um sai da distância ×
+                fórmula; depois é só editar bairro a bairro para ajustar a distância real de cada um.
                 Bairros já cadastrados são ignorados. A lista pronta vem dos bairros oficiais de Fortaleza
                 do SIMDA/Prefeitura ({BAIRROS_FORTALEZA.length} bairros).
               </p>
@@ -1819,7 +1884,8 @@ export default function AdminPage() {
                 <thead>
                   <tr>
                     <th>Bairro</th>
-                    <th>Valor manual (reserva)</th>
+                    <th>Distância</th>
+                    <th>Valor calculado</th>
                     <th>Ativo</th>
                     <th>Ações</th>
                   </tr>
@@ -1833,7 +1899,15 @@ export default function AdminPage() {
                           <small className="admin-muted"> · cadastro antigo por faixa de CEP</small>
                         ) : null}
                       </td>
-                      <td>{money(zone.priceInCents)}</td>
+                      <td>{zone.distanceKm !== null && zone.distanceKm !== undefined
+                        ? `${zone.distanceKm.toLocaleString("pt-BR")} km`
+                        : "—"}</td>
+                      <td>{(() => {
+                        const calculado = valorCalculado(zone.distanceKm);
+                        return calculado
+                          ? money(calculado.totalCentavos)
+                          : `${money(zone.priceInCents)} (reserva)`;
+                      })()}</td>
                       <td>{zone.active ? "Ativo" : "Inativo"}</td>
                       <td>
                         <div className="admin-row-actions">
@@ -1844,7 +1918,7 @@ export default function AdminPage() {
                     </tr>
                   ))}
                   {deliveryZones.length === 0 ? (
-                    <tr><td colSpan={4} className="admin-muted">Nenhum bairro cadastrado. Cadastre o primeiro bairro ou vários de uma vez acima.</td></tr>
+                    <tr><td colSpan={5} className="admin-muted">Nenhum bairro cadastrado. Cadastre o primeiro bairro ou vários de uma vez acima.</td></tr>
                   ) : null}
                 </tbody>
               </table>

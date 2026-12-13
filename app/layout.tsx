@@ -17,9 +17,23 @@ const newsreader = Newsreader({
 });
 
 export const metadata: Metadata = {
+  metadataBase: new URL("https://rachidheadshop.com.br"),
   title: "Rachid Head Shop | Cultura, qualidade e estilo",
   description:
     "Produtos selecionados, catálogo online e entrega para todo o Brasil. Rachid Head Shop, Fortaleza — CE.",
+  openGraph: {
+    title: "Rachid Head Shop",
+    description: "Cultura, qualidade e estilo — tabacaria em Fortaleza, catálogo online e entrega para todo o Brasil.",
+    url: "https://rachidheadshop.com.br",
+    siteName: "Rachid Head Shop",
+    locale: "pt_BR",
+    type: "website",
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "Rachid Head Shop",
+    description: "Cultura, qualidade e estilo — tabacaria em Fortaleza, catálogo online e entrega para todo o Brasil.",
+  },
 };
 
 export const viewport: Viewport = {

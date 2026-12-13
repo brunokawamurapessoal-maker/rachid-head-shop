@@ -110,17 +110,19 @@ export async function POST(request: NextRequest) {
 
     const subtotalInCents = orderItems.reduce((sum, item) => sum + item.unitPriceInCents * item.quantity, 0);
     const discountInCents = paymentMethod === "pix" ? Math.round(subtotalInCents * 0.05) : 0;
-    const totalBeforeShipping = subtotalInCents - discountInCents;
+    const shippingPending = shippingOption.quotePending;
+    const shippingInCents = shippingOption.priceInCents;
+    // Troco cobre o total com frete quando o frete é conhecido (entrega
+    // local incluída no pedido final); na terceirizada, o frete é a
+    // combinar pelo WhatsApp e o troco cobre só os produtos.
+    const totalParaTroco = subtotalInCents - discountInCents + (shippingPending ? 0 : shippingInCents);
     const cashChangeForInCents = paymentMethod === "dinheiro" && typeof body.trocoPara === "number" &&
       Number.isFinite(body.trocoPara) && body.trocoPara > 0
       ? Math.round(body.trocoPara * 100)
       : 0;
-    if (cashChangeForInCents > 0 && cashChangeForInCents < totalBeforeShipping) {
-      return NextResponse.json({ erro: "O valor informado para troco deve cobrir ao menos o valor dos produtos." }, { status: 400 });
+    if (cashChangeForInCents > 0 && cashChangeForInCents < totalParaTroco) {
+      return NextResponse.json({ erro: "O valor informado para troco deve cobrir o total do pedido, já com o frete." }, { status: 400 });
     }
-
-    const shippingPending = shippingOption.quotePending;
-    const shippingInCents = shippingOption.priceInCents;
     const totalInCents = subtotalInCents + shippingInCents - discountInCents;
     const order = await prisma.$transaction(async (transaction) => {
       for (const item of orderItems) {

@@ -165,11 +165,11 @@ export type ConfigFormulaFrete = Omit<ParametrosFormulaFrete, "distanciaKm"> & {
 
 export type DecisaoEntregaLocal =
   | {
-      tipo: "automatico";
+      tipo: "automatico" | "distancia_cadastrada";
       nome: string;
       priceInCents: number;
       calculo: ResultadoFormulaFrete;
-      fonteDistancia: "rota" | "estimada" | null;
+      fonteDistancia: "rota" | "estimada" | "cadastrada" | null;
     }
   | { tipo: "manual" | "legado"; nome: string; priceInCents: number }
   | { tipo: "inativo" | "nenhum" };
@@ -178,13 +178,19 @@ export type DecisaoEntregaLocal =
  * Precedência do preço da entrega local:
  * 1. bairro cadastrado INATIVO bloqueia a entrega local (respeita a
  *    inativação, mesmo com cálculo automático ligado);
- * 2. cálculo automático ativo + distância obtida → fórmula (vale para
- *    qualquer bairro de Fortaleza identificado pelo CEP, mesmo sem
- *    cadastro manual — é o ponto de ativar todos os bairros);
- * 3. valor manual do bairro cadastrado ativo;
- * 4. faixa de CEP legada ativa (transição);
- * 5. nenhum → terceirizada pelo WhatsApp.
- * Fórmula ativa sem distância cai para o manual/legado, nunca quebra.
+ * 2. bairro cadastrado ativo COM distância + parâmetros da fórmula
+ *    preenchidos → fórmula sobre a distância cadastrada. Vale mesmo com
+ *    a caixinha "cálculo automático" desmarcada: a distância cadastrada é
+ *    o cadastro do Bruno e o valor tem que vir dela × fórmula. A caixinha
+ *    controla só o item 3 (rota automática p/ bairro sem cadastro);
+ * 3. cálculo automático ativo + distância de rota obtida → fórmula (vale
+ *    para qualquer bairro de Fortaleza identificado pelo CEP, mesmo sem
+ *    cadastro — é o ponto de ativar todos os bairros);
+ * 4. valor manual/reserva do bairro cadastrado ativo (cadastro antigo sem
+ *    distância, ou parâmetros da fórmula incompletos);
+ * 5. faixa de CEP legada ativa (transição);
+ * 6. nenhum → terceirizada pelo WhatsApp.
+ * Sem distância/parâmetros cai para o manual/legado, nunca quebra.
  */
 export function decidirEntregaLocal<T extends FaixaEntrega>(entrada: {
   zonas: T[];
@@ -200,6 +206,23 @@ export function decidirEntregaLocal<T extends FaixaEntrega>(entrada: {
   const cadastro = bairroNome ? bairroJaCadastrado(zonas, bairroNome) : null;
   if (cadastro && !cadastro.active && cadastro.neighborhood) {
     return { tipo: "inativo" };
+  }
+
+  if (
+    cadastro?.active && cadastro.neighborhood &&
+    cadastro.distanceKm !== null && cadastro.distanceKm !== undefined &&
+    formula
+  ) {
+    const calculo = calcularFrete({ ...formula, distanciaKm: cadastro.distanceKm });
+    if (calculo) {
+      return {
+        tipo: "distancia_cadastrada",
+        nome: cadastro.name,
+        priceInCents: calculo.totalCentavos,
+        calculo,
+        fonteDistancia: "cadastrada",
+      };
+    }
   }
 
   if (formula?.ativo && bairroNome && distanciaKm !== null) {

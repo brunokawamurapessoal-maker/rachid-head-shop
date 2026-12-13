@@ -141,6 +141,47 @@ describe("decidirEntregaLocal (precedência)", () => {
     }
   });
 
+  test("distância cadastrada usa a fórmula mesmo com automático desmarcado", () => {
+    const decisao = decidirEntregaLocal({
+      zonas: [zona({ distanceKm: 5 })],
+      bairro: "Aldeota",
+      cep: "60150000",
+      formula: { ...formulaAtiva, ativo: false },
+      distanciaKm: null,
+    });
+    assert.equal(decisao.tipo, "distancia_cadastrada");
+    if (decisao.tipo === "distancia_cadastrada") {
+      // 5 km ida e volta = 10 km ÷ 10 km/L = 1 L × R$ 6,00.
+      assert.equal(decisao.priceInCents, 600);
+      assert.equal(decisao.fonteDistancia, "cadastrada");
+    }
+  });
+
+  test("distância cadastrada vence a rota automática", () => {
+    const decisao = decidirEntregaLocal({
+      zonas: [zona({ distanceKm: 5 })],
+      bairro: "Aldeota",
+      cep: "60150000",
+      formula: formulaAtiva,
+      distanciaKm: 10,
+      fonteDistancia: "rota",
+    });
+    assert.equal(decisao.tipo, "distancia_cadastrada");
+    if (decisao.tipo === "distancia_cadastrada") assert.equal(decisao.priceInCents, 600);
+  });
+
+  test("distância cadastrada sem parâmetros cai para a reserva; inativo bloqueia", () => {
+    assert.deepEqual(decidirEntregaLocal({
+      zonas: [zona({ distanceKm: 5 })], bairro: "Aldeota", cep: "60150000",
+      formula: null, distanciaKm: null,
+    }), { tipo: "manual", nome: "Aldeota", priceInCents: 1000 });
+
+    assert.equal(decidirEntregaLocal({
+      zonas: [zona({ distanceKm: 5, active: false })], bairro: "Aldeota",
+      cep: "60150000", formula: formulaAtiva, distanciaKm: null,
+    }).tipo, "inativo");
+  });
+
   test("automático vale para bairro sem cadastro manual", () => {
     const decisao = decidirEntregaLocal({
       zonas: [],

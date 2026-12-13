@@ -49,7 +49,7 @@ export type ShippingOption = {
   /** Litros estimados pela fórmula. */
   litros?: number;
   /** Como a distância foi obtida: rota real ou estimativa. */
-  fonteDistancia?: "rota" | "estimada" | null;
+  fonteDistancia?: "rota" | "estimada" | "cadastrada" | null;
 };
 
 export type QuoteShippingOptions = {
@@ -130,12 +130,13 @@ async function consultarEndereco(cep: string): Promise<{ address: CepAddress; so
 
 /**
  * Cota as opções de entrega para um CEP de destino:
- * 1. entrega local: o CEP identifica o bairro; com o cálculo automático
- *    ligado (admin → Entregas), o valor vem da fórmula por distância a
- *    partir do endereço da loja (consumo do veículo × preço do
- *    combustível), para qualquer bairro da cidade — bairro cadastrado
- *    inativo bloqueia. Sem fórmula/distância, vale o valor manual do
- *    bairro e, na transição, a faixa de CEP legada ativa;
+ * 1. entrega local: o CEP identifica o bairro. Bairro cadastrado com
+ *    distância vale distância cadastrada × fórmula (consumo do veículo ×
+ *    preço do combustível), mesmo com o cálculo automático desmarcado —
+ *    a caixinha controla só a distância por rota para bairro sem
+ *    cadastro, valendo para qualquer bairro da cidade. Bairro cadastrado
+ *    inativo bloqueia. Sem distância/parâmetros, vale o valor
+ *    manual/reserva do bairro e, na transição, a faixa de CEP legada;
  * 2. serviços dos Correios configurados (preço + prazo), quando a integração
  *    está configurada, há CEP de origem (loja no admin ou
  *    `CORREIOS_CEP_ORIGEM`) e pacote válido — vale para qualquer cidade;
@@ -176,10 +177,12 @@ export async function quoteShipping(postalCode: string, opcoes: QuoteShippingOpt
   const isSameCity = normalizeLocation(address.city) === normalizeLocation(storeCity) &&
     address.state.toUpperCase() === storeState.toUpperCase();
 
-  const formula: ConfigFormulaFrete | null = store?.deliveryFormulaEnabled &&
-    store.vehicleConsumptionKmPerLiter && store.fuelPriceInCents
+  // Parâmetros preenchidos bastam para a distância cadastrada usar a
+  // fórmula; `ativo` (caixinha do admin) controla só a rota automática.
+  const formula: ConfigFormulaFrete | null =
+    store?.vehicleConsumptionKmPerLiter && store.fuelPriceInCents
     ? {
-        ativo: true,
+        ativo: store.deliveryFormulaEnabled,
         consumoKmPorLitro: store.vehicleConsumptionKmPerLiter,
         precoCombustivelCentavos: store.fuelPriceInCents,
         idaEVolta: store.deliveryRoundTrip,
@@ -190,11 +193,11 @@ export async function quoteShipping(postalCode: string, opcoes: QuoteShippingOpt
       }
     : null;
 
-  // Distância só é buscada quando a fórmula está ativa e o destino é na
+  // Distância de rota só é buscada quando o automático está ativo e o destino é na
   // cidade da loja; falha de distância nunca quebra a cotação (cai para o
   // valor manual do bairro dentro de decidirEntregaLocal).
   let distancia: Awaited<ReturnType<typeof distanciaEntregaKm>> = null;
-  if (formula && isSameCity && address.neighborhood.trim()) {
+  if (formula?.ativo && isSameCity && address.neighborhood.trim()) {
     const cepOrigemEntrega =
       normalizeCep(store?.deliveryOriginPostalCode ?? "") ??
       normalizeCep(store?.postalCode ?? "") ??
@@ -213,6 +216,7 @@ export async function quoteShipping(postalCode: string, opcoes: QuoteShippingOpt
       })
     : { tipo: "nenhum" as const };
   const matchingZone = decisaoLocal.tipo === "automatico" ||
+    decisaoLocal.tipo === "distancia_cadastrada" ||
     decisaoLocal.tipo === "manual" || decisaoLocal.tipo === "legado"
     ? decisaoLocal
     : null;
@@ -227,7 +231,7 @@ export async function quoteShipping(postalCode: string, opcoes: QuoteShippingOpt
       free: matchingZone.priceInCents === 0,
       quotePending: false,
       provider: "local",
-      ...(matchingZone.tipo === "automatico"
+      ...(matchingZone.tipo === "automatico" || matchingZone.tipo === "distancia_cadastrada"
         ? {
             calculoAutomatico: true,
             distanciaKm: Math.round(matchingZone.calculo.distanciaKm * 10) / 10,
