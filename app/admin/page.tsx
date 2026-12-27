@@ -2129,7 +2129,7 @@ export default function AdminPage() {
         ) : null}
 
         {section === "plataforma" ? (
-          <PlataformaAdmin orders={orders} products={products} customers={customers} updateOrderStatus={updateOrderStatus} />
+          <PlataformaAdmin orders={orders} products={products} customers={customers} updateOrderStatus={async (order, status) => { const full = orders.find((item) => item.id === order.id); if (full) await updateOrderStatus(full, status); }} />
         ) : null}
 
         {section === "company" ? (

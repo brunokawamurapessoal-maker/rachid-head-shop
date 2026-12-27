@@ -54,7 +54,7 @@ function useLocal<T>(key: string, initial: T) {
 
 export default function PlataformaAdmin({ orders, products, customers, updateOrderStatus }: {
   orders: Order[]; products: Product[]; customers: Customer[];
-  updateOrderStatus: (order: Order, status: string) => Promise<void>;
+  updateOrderStatus: (order: { id: string }, status: string) => Promise<void>;
 }) {
   const [tab, setTab] = useState<Tab>("quadro");
   const [data, setData] = useState<PlatformData | null>(null);
