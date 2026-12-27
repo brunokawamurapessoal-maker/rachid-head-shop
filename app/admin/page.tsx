@@ -5,6 +5,8 @@ import Link from "next/link";
 import { rotuloMetodoEnvio } from "@/lib/shipping-shared";
 import { BAIRROS_FORTALEZA } from "@/lib/bairros-fortaleza";
 import { ORIGEM_ENTREGA_PADRAO, calcularFrete } from "@/lib/frete-distancia";
+import { FREE_DATABASE_LIMIT_BYTES, formatBytes, formatPercent, percentOf } from "@/lib/health";
+import PlataformaAdmin from "./plataforma";
 
 type Category = { id: string; name: string; icon: string; productCount: number };
 type Product = {
@@ -111,7 +113,24 @@ type DeliveryZone = {
   priceInCents: number;
   active: boolean;
 };
-type AdminSection = "dashboard" | "products" | "inventory" | "orders" | "delivery" | "customers" | "revenue" | "company";
+type AdminSection = "dashboard" | "products" | "inventory" | "orders" | "delivery" | "customers" | "revenue" | "company" | "health" | "plataforma";
+type HealthData = {
+  capturedAt: string;
+  latencyMs: number;
+  database: {
+    status: string; name: string; sizeBytes: number | null; serverStartedAt: string | null;
+    maxConnections: number;
+    connections: { total: number | null; active: number | null; idle: number | null };
+    cacheHitPercent: number | null; transactionsCommitted: number | null;
+    transactionsRolledBack: number | null; statsResetAt: string | null;
+  };
+  records: { categories: number; products: number; orders: number; customers: number; deliveryZones: number };
+  tables: { name: string; totalBytes: number | null; tableBytes: number | null; indexBytes: number | null; estimatedRows: number | null }[];
+  supabaseUsage:
+    | { status: "not_configured"; missing: string[] }
+    | { status: "error"; httpStatus: number | null; message: string }
+    | { status: "ok"; meters: { name: string; value: number; unit: string | null }[] };
+};
 type ProductForm = {
   name: string;
   slug: string;
@@ -299,6 +318,9 @@ export default function AdminPage() {
   const [uploadingImages, setUploadingImages] = useState(false);
   const [promotionProduct, setPromotionProduct] = useState<Product | null>(null);
   const [promotionValue, setPromotionValue] = useState("10");
+  const [health, setHealth] = useState<HealthData | null>(null);
+  const [loadingHealth, setLoadingHealth] = useState(false);
+  const [healthError, setHealthError] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -369,6 +391,18 @@ export default function AdminPage() {
       setError(customerError instanceof Error ? customerError.message : "Não foi possível carregar os clientes.");
     } finally {
       setLoadingCustomers(false);
+    }
+  }, []);
+
+  const loadHealth = useCallback(async () => {
+    setLoadingHealth(true);
+    setHealthError("");
+    try {
+      setHealth(await requestJson("/api/admin/health"));
+    } catch (healthLoadError) {
+      setHealthError(healthLoadError instanceof Error ? healthLoadError.message : "Não foi possível ler a saúde do banco.");
+    } finally {
+      setLoadingHealth(false);
     }
   }, []);
 
@@ -447,6 +481,7 @@ export default function AdminPage() {
   useEffect(() => {
     if (authenticated && section === "customers") void loadCustomers(customerQuery);
   }, [authenticated, customerQuery, loadCustomers, section]);
+
 
   useEffect(() => {
     if (!formOpen) return;
@@ -1162,11 +1197,13 @@ export default function AdminPage() {
             ["delivery", "⌖", "Entregas"],
             ["revenue", "↗", "Receita"],
             ["company", "⚙", "Dados da empresa"],
+            ["health", "♥", "Health"],
+            ["plataforma", "⬡", "Plataforma"],
           ] as const).map(([id, icon, label]) => (
             <button
               key={id}
               className={`admin-nav-item ${section === id ? "active" : ""}`}
-              onClick={() => { setSection(id); setFormOpen(false); setError(""); setNotice(""); }}
+              onClick={() => { setSection(id); setFormOpen(false); setError(""); setNotice(""); if (id === "health") void loadHealth(); if (id === "plataforma" && customers.length === 0) void loadCustomers(""); }}
             >
               <span aria-hidden="true">{icon}</span>{label}
               {id === "orders" && pendingOrders.length > 0 ? <small>{pendingOrders.length}</small> : null}
@@ -1187,8 +1224,10 @@ export default function AdminPage() {
               delivery: "Entregas",
               revenue: "Receita",
               company: "Dados da empresa",
+              health: "Health",
+              plataforma: "Plataforma",
             } satisfies Record<AdminSection, string>)[section]}</h1></div>
-            <button className="button button-outline" onClick={() => void Promise.all([loadDashboard(), loadSales(), ...(section === "customers" ? [loadCustomers(customerQuery)] : [])])} disabled={loading || loadingCustomers}>Atualizar</button>
+            <button className="button button-outline" onClick={() => void Promise.all([loadDashboard(), loadSales(), ...(section === "customers" ? [loadCustomers(customerQuery)] : []), ...(section === "health" ? [loadHealth()] : [])])} disabled={loading || loadingCustomers || loadingHealth}>Atualizar</button>
           </div>
 
         {error ? <div className="admin-alert admin-alert-error">{error}</div> : null}
@@ -1980,6 +2019,117 @@ export default function AdminPage() {
               </div>
             </div>
           </section>
+        ) : null}
+
+        {section === "health" ? (
+          <section className="admin-section admin-health">
+            <div className="admin-toolbar admin-health-toolbar">
+              <p className="admin-muted">
+                {health
+                  ? `Última leitura: ${new Date(health.capturedAt).toLocaleString("pt-BR")} · resposta em ${health.latencyMs} ms`
+                  : "Lendo o banco agora…"}
+              </p>
+              <button type="button" className="button button-primary" onClick={() => void loadHealth()} disabled={loadingHealth}>
+                {loadingHealth ? "Atualizando…" : "Atualizar agora"}
+              </button>
+            </div>
+
+            {healthError ? <div className="admin-alert admin-alert-error">{healthError}</div> : null}
+            {!health && !healthError ? <p className="admin-muted">Carregando a saúde do banco…</p> : null}
+
+            {health ? (
+              <>
+                <div className="admin-metric-grid admin-health-cards">
+                  <article className="admin-metric-card">
+                    <span>Banco de dados</span>
+                    <strong>{health.database.status === "connected" ? "Conectado" : health.database.status}</strong>
+                    <small>{health.database.name} · no ar desde {health.database.serverStartedAt ? new Date(health.database.serverStartedAt).toLocaleString("pt-BR") : "—"}</small>
+                  </article>
+                  <article className="admin-metric-card">
+                    <span>Tamanho do banco</span>
+                    <strong>{formatBytes(health.database.sizeBytes)}</strong>
+                    <small>{formatPercent(percentOf(health.database.sizeBytes, FREE_DATABASE_LIMIT_BYTES))} do limite de 500 MB do plano Free</small>
+                    <div className="admin-health-bar" role="img" aria-label={`Banco usando ${formatPercent(percentOf(health.database.sizeBytes, FREE_DATABASE_LIMIT_BYTES))} de 500 MB`}>
+                      <i style={{ width: `${Math.max(1, percentOf(health.database.sizeBytes, FREE_DATABASE_LIMIT_BYTES) ?? 0)}%` }} />
+                    </div>
+                  </article>
+                  <article className="admin-metric-card">
+                    <span>Conexões</span>
+                    <strong>{health.database.connections.total ?? "—"} / {health.database.maxConnections}</strong>
+                    <small>{health.database.connections.active ?? "—"} ativa(s) · {health.database.connections.idle ?? "—"} ociosa(s)</small>
+                    <div className="admin-health-bar" role="img" aria-label={`Conexões usando ${formatPercent(percentOf(health.database.connections.total, health.database.maxConnections))} do máximo`}>
+                      <i style={{ width: `${Math.max(1, percentOf(health.database.connections.total, health.database.maxConnections) ?? 0)}%` }} />
+                    </div>
+                  </article>
+                  <article className="admin-metric-card">
+                    <span>Cache de leitura</span>
+                    <strong>{formatPercent(health.database.cacheHitPercent)}</strong>
+                    <small>Transações confirmadas: {(health.database.transactionsCommitted ?? 0).toLocaleString("pt-BR")} · revertidas: {(health.database.transactionsRolledBack ?? 0).toLocaleString("pt-BR")}</small>
+                  </article>
+                </div>
+
+                <div className="admin-dashboard-grid admin-health-grid">
+                  <section className="admin-panel">
+                    <div className="admin-panel-heading"><div><h2>Tabelas maiores</h2><p>Tamanho total com índices, leitura direta do Postgres.</p></div></div>
+                    <div className="admin-health-tables">
+                      {health.tables.map((table, index) => {
+                        const max = Math.max(1, ...(health.tables.map((entry) => entry.totalBytes ?? 0)));
+                        return (
+                          <div className="admin-health-table-row" key={table.name} style={{ animationDelay: `${index * 55}ms` }}>
+                            <div>
+                              <strong>{table.name}</strong>
+                              <small>{(table.estimatedRows ?? 0).toLocaleString("pt-BR")} registro(s) estimado(s) · índices {formatBytes(table.indexBytes)}</small>
+                            </div>
+                            <span>{formatBytes(table.totalBytes)}</span>
+                            <div className="admin-health-bar"><i style={{ width: `${Math.max(2, ((table.totalBytes ?? 0) / max) * 100)}%` }} /></div>
+                          </div>
+                        );
+                      })}
+                      {health.tables.length === 0 ? <p className="admin-muted">Nenhuma tabela pública encontrada nesta leitura.</p> : null}
+                    </div>
+                  </section>
+
+                  <section className="admin-panel">
+                    <div className="admin-panel-heading"><div><h2>Registros da loja</h2><p>Contagem real no momento da leitura.</p></div></div>
+                    <ul className="admin-health-records">
+                      <li><span>Categorias</span><strong>{health.records.categories.toLocaleString("pt-BR")}</strong></li>
+                      <li><span>Produtos</span><strong>{health.records.products.toLocaleString("pt-BR")}</strong></li>
+                      <li><span>Pedidos</span><strong>{health.records.orders.toLocaleString("pt-BR")}</strong></li>
+                      <li><span>Clientes</span><strong>{health.records.customers.toLocaleString("pt-BR")}</strong></li>
+                      <li><span>Bairros de entrega</span><strong>{health.records.deliveryZones.toLocaleString("pt-BR")}</strong></li>
+                    </ul>
+                  </section>
+                </div>
+
+                <section className="admin-panel admin-health-usage">
+                  <div className="admin-panel-heading"><div><h2>Uso oficial do Supabase</h2><p>Egress, armazenamento e usuários do ciclo, pela API oficial da organização.</p></div></div>
+                  {health.supabaseUsage.status === "not_configured" ? (
+                    <div className="admin-alert">
+                      Ainda não configurado neste servidor: falta {health.supabaseUsage.missing.join(" e ")} nas variáveis de ambiente da Vercel.
+                      Os números acima já são reais, lidos direto do banco; o uso oficial do ciclo só aparece depois dessa configuração, sem estimativa no lugar.
+                    </div>
+                  ) : null}
+                  {health.supabaseUsage.status === "error" ? (
+                    <div className="admin-alert admin-alert-error">
+                      A API de uso do Supabase não respondeu{health.supabaseUsage.httpStatus ? ` (HTTP ${health.supabaseUsage.httpStatus})` : ""}: {health.supabaseUsage.message}
+                      {" "}Os números do banco acima seguem válidos; nenhum valor de uso foi inventado.
+                    </div>
+                  ) : null}
+                  {health.supabaseUsage.status === "ok" ? (
+                    <ul className="admin-health-records">
+                      {health.supabaseUsage.meters.map((meter) => (
+                        <li key={meter.name}><span>{meter.name}</span><strong>{meter.value.toLocaleString("pt-BR")}{meter.unit ? ` ${meter.unit}` : ""}</strong></li>
+                      ))}
+                    </ul>
+                  ) : null}
+                </section>
+              </>
+            ) : null}
+          </section>
+        ) : null}
+
+        {section === "plataforma" ? (
+          <PlataformaAdmin orders={orders} products={products} customers={customers} updateOrderStatus={async (order, status) => { const full = orders.find((item) => item.id === order.id); if (full) await updateOrderStatus(full, status); }} />
         ) : null}
 
         {section === "company" ? (
