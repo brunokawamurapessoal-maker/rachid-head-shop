@@ -830,3 +830,25 @@ body::before { content: ""; position: fixed; z-index: 0; inset: 0; pointer-event
   .admin-health, .admin-health-cards .admin-metric-card, .admin-health-table-row { animation: none; }
   .admin-health-bar i { transition: none; }
 }
+
+/* Plataforma (sistema geral em preview): fluidez só dentro do módulo. */
+.admin-platform { animation: admin-health-in .28s cubic-bezier(.22,1,.36,1) both; }
+.admin-platform-recs { margin-top: 14px; }
+.admin-platform-tabs { margin: 18px 0; display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; scrollbar-width: none; }
+.admin-platform-tabs button { flex: 0 0 auto; min-height: 42px; padding: 0 18px; border: 1px solid var(--line); border-radius: var(--pill); background: var(--surface); color: var(--muted); font-size: 15px; cursor: pointer; transition: background .22s cubic-bezier(.22,1,.36,1), color .22s; }
+.admin-platform-tabs button.active { background: var(--clay-deep); border-color: var(--clay-deep); color: #fff; }
+.admin-platform-board { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(240px, 1fr); gap: 12px; overflow-x: auto; padding-bottom: 8px; }
+.admin-platform-column { min-width: 0; padding: 14px; border-radius: var(--r-lg); background: var(--surface-raised); }
+.admin-platform-column h3 { margin: 0 0 12px; font-size: 18px; }
+.admin-platform-column h3 small { color: var(--muted); }
+.admin-platform-card { margin-bottom: 10px; padding: 14px; display: grid; gap: 6px; border-radius: var(--r-md); background: var(--surface); box-shadow: var(--shadow); animation: admin-health-in .3s cubic-bezier(.22,1,.36,1) both; }
+.admin-platform-card small { color: var(--muted); line-height: 1.5; }
+.admin-platform-card label { display: grid; gap: 4px; color: var(--muted); font-size: 13px; }
+.admin-platform-card select, .admin-platform-actions select { min-height: 40px; padding: 0 12px; border: 1px solid var(--line); border-radius: var(--pill); background: var(--surface); color: var(--ink); font-size: 14px; }
+.admin-platform-actions { margin: 14px 0; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.admin-platform-public { max-width: 760px; }
+.admin-platform-public .admin-panel { margin-top: 18px; display: grid; gap: 10px; }
+@media (prefers-reduced-motion: reduce) {
+  .admin-platform, .admin-platform-card { animation: none; }
+  .admin-platform-tabs button { transition: none; }
+}

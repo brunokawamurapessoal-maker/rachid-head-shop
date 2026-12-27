@@ -6,6 +6,7 @@ import { rotuloMetodoEnvio } from "@/lib/shipping-shared";
 import { BAIRROS_FORTALEZA } from "@/lib/bairros-fortaleza";
 import { ORIGEM_ENTREGA_PADRAO, calcularFrete } from "@/lib/frete-distancia";
 import { FREE_DATABASE_LIMIT_BYTES, formatBytes, formatPercent, percentOf } from "@/lib/health";
+import PlataformaAdmin from "./plataforma";
 
 type Category = { id: string; name: string; icon: string; productCount: number };
 type Product = {
@@ -112,7 +113,7 @@ type DeliveryZone = {
   priceInCents: number;
   active: boolean;
 };
-type AdminSection = "dashboard" | "products" | "inventory" | "orders" | "delivery" | "customers" | "revenue" | "company" | "health";
+type AdminSection = "dashboard" | "products" | "inventory" | "orders" | "delivery" | "customers" | "revenue" | "company" | "health" | "plataforma";
 type HealthData = {
   capturedAt: string;
   latencyMs: number;
@@ -1197,11 +1198,12 @@ export default function AdminPage() {
             ["revenue", "↗", "Receita"],
             ["company", "⚙", "Dados da empresa"],
             ["health", "♥", "Health"],
+            ["plataforma", "⬡", "Plataforma"],
           ] as const).map(([id, icon, label]) => (
             <button
               key={id}
               className={`admin-nav-item ${section === id ? "active" : ""}`}
-              onClick={() => { setSection(id); setFormOpen(false); setError(""); setNotice(""); if (id === "health") void loadHealth(); }}
+              onClick={() => { setSection(id); setFormOpen(false); setError(""); setNotice(""); if (id === "health") void loadHealth(); if (id === "plataforma" && customers.length === 0) void loadCustomers(""); }}
             >
               <span aria-hidden="true">{icon}</span>{label}
               {id === "orders" && pendingOrders.length > 0 ? <small>{pendingOrders.length}</small> : null}
@@ -1223,6 +1225,7 @@ export default function AdminPage() {
               revenue: "Receita",
               company: "Dados da empresa",
               health: "Health",
+              plataforma: "Plataforma",
             } satisfies Record<AdminSection, string>)[section]}</h1></div>
             <button className="button button-outline" onClick={() => void Promise.all([loadDashboard(), loadSales(), ...(section === "customers" ? [loadCustomers(customerQuery)] : []), ...(section === "health" ? [loadHealth()] : [])])} disabled={loading || loadingCustomers || loadingHealth}>Atualizar</button>
           </div>
@@ -2123,6 +2126,10 @@ export default function AdminPage() {
               </>
             ) : null}
           </section>
+        ) : null}
+
+        {section === "plataforma" ? (
+          <PlataformaAdmin orders={orders} products={products} customers={customers} updateOrderStatus={updateOrderStatus} />
         ) : null}
 
         {section === "company" ? (
