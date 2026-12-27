@@ -1,28 +1,27 @@
+import { randomBytes } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { isCustomerRecoveryEmailConfigured, sendCustomerPasswordRecoveryEmail } from "@/lib/customer-mail";
 import {
-  createRecoveryCode,
   hashCustomerCpf,
-  hashCustomerPassword,
-  hashRecoveryCode,
   hashRecoveryKey,
   isSameCustomerOrigin,
   normalizeCpf,
   safeHashEqual,
 } from "@/lib/customer-auth";
-import { isCustomerEmailConfigured, sendCustomerRecoveryCode } from "@/lib/customer-mail";
+import { createSupabaseAdminClient, findSupabaseAuthUserByEmail } from "@/lib/supabase-auth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 30;
 
 const responseHeaders = { "Cache-Control": "no-store" };
 const recoveryResponse = {
-  mensagem: "Se os dados corresponderem a uma conta, enviaremos um código de segurança para o e-mail informado.",
+  mensagem: "Se os dados corresponderem a uma conta, enviaremos um link de recuperação para o e-mail informado.",
 };
 const requestWindowMs = 15 * 60 * 1000;
 const ipWindowMs = 60 * 60 * 1000;
-const tokenWindowMs = 10 * 60 * 1000;
-const maxCodeAttempts = 5;
+const tokenLifetimeMs = 15 * 60 * 1000;
 
 function emailIsValid(value: unknown): value is string {
   return typeof value === "string" && value.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
@@ -45,7 +44,7 @@ export async function POST(request: NextRequest) {
     return json({ erro: "A recuperação de conta ainda não está configurada." }, 503);
   }
 
-  let body: { action?: unknown; email?: unknown; cpf?: unknown; code?: unknown; password?: unknown };
+  let body: { action?: unknown; email?: unknown; cpf?: unknown; token?: unknown; password?: unknown };
   try {
     body = await request.json();
   } catch {
@@ -56,10 +55,9 @@ export async function POST(request: NextRequest) {
     if (!emailIsValid(body.email)) {
       return json({ erro: "Informe um e-mail válido." }, 400);
     }
-    if (!isCustomerEmailConfigured()) {
-      return json({ erro: "O envio seguro de e-mails ainda não está configurado no servidor." }, 503);
+    if (!isCustomerRecoveryEmailConfigured()) {
+      return json({ erro: "A recuperação de conta ainda não está configurada. Verifique as variáveis SMTP no servidor." }, 503);
     }
-
     try {
       const email = body.email.trim().toLowerCase();
       const emailHash = hashRecoveryKey("email", email);
@@ -87,36 +85,47 @@ export async function POST(request: NextRequest) {
         const identityMatches = Boolean(
           customer?.cpfHash && cpf && safeHashEqual(customer.cpfHash, hashCustomerCpf(cpf)),
         );
-        const code = identityMatches ? createRecoveryCode() : null;
+        const matchedCustomer = identityMatches ? customer : null;
+        const token = matchedCustomer ? randomBytes(32).toString("base64url") : null;
+        if (matchedCustomer) {
+          await transaction.customerRecoveryRequest.updateMany({
+            where: { customerId: matchedCustomer.id, consumedAt: null, expiresAt: { gt: now } },
+            data: { consumedAt: now },
+          });
+        }
         const reset = await transaction.customerRecoveryRequest.create({
           data: {
-            customerId: identityMatches ? customer?.id : null,
+            customerId: matchedCustomer?.id ?? null,
             emailHash,
             ipHash,
-            tokenHash: code ? hashRecoveryCode(code) : null,
-            expiresAt: new Date(now.getTime() + tokenWindowMs),
+            tokenHash: token ? hashRecoveryKey("token", token) : null,
+            expiresAt: new Date(now.getTime() + tokenLifetimeMs),
           },
           select: { id: true },
         });
         return {
           limited: false as const,
-          id: reset.id,
-          customerId: identityMatches ? customer?.id : null,
-          code,
+          requestId: reset.id,
+          customer: matchedCustomer ? { ...matchedCustomer, token } : null,
         };
       });
 
       if (recovery.limited) return json(recoveryResponse, 202);
-      if (recovery.customerId && recovery.code) {
+      if (recovery.customer?.token) {
         try {
-          await sendCustomerRecoveryCode(email, recovery.code);
+          const recoveryUrl = new URL("/cliente/recuperar-senha", request.url);
+          recoveryUrl.hash = new URLSearchParams({ token: recovery.customer.token }).toString();
+          await sendCustomerPasswordRecoveryEmail(email, recoveryUrl.toString());
         } catch (mailError) {
-          await prisma.customerRecoveryRequest.update({
-            where: { id: recovery.id },
-            data: { tokenHash: null, consumedAt: new Date() },
+          await prisma.customerRecoveryRequest.updateMany({
+            where: { id: recovery.requestId, consumedAt: null },
+            data: { consumedAt: new Date() },
           });
-          console.error("Falha ao enviar o código de recuperação por e-mail:", mailError);
-          return json({ erro: "Não foi possível enviar o e-mail de recuperação. Tente novamente mais tarde." }, 503);
+          const error = mailError && typeof mailError === "object" ? mailError as { code?: unknown; responseCode?: unknown } : {};
+          console.error("Falha ao enviar e-mail de recuperação do cliente:", {
+            code: typeof error.code === "string" ? error.code : undefined,
+            responseCode: typeof error.responseCode === "number" ? error.responseCode : undefined,
+          });
         }
       }
       return json(recoveryResponse, 202);
@@ -126,75 +135,81 @@ export async function POST(request: NextRequest) {
     }
   }
 
-  if (body.action === "reset") {
-    if (!emailIsValid(body.email) || typeof body.code !== "string" || !/^\d{8}$/.test(body.code)) {
-      return json({ erro: "Código inválido ou expirado." }, 400);
+  if (body.action === "complete") {
+    if (typeof body.token !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(body.token)) {
+      return json({ erro: "O link de recuperação é inválido ou expirou." }, 400);
     }
     if (typeof body.password !== "string" || body.password.length < 12 || body.password.length > 256) {
-      return json({ erro: "A nova senha deve ter entre 12 e 256 caracteres." }, 400);
+      return json({ erro: "A senha deve ter entre 12 e 256 caracteres." }, 400);
     }
-
     try {
-      const emailHash = hashRecoveryKey("email", body.email.trim().toLowerCase());
-      const tokenHash = hashRecoveryCode(body.code);
       const now = new Date();
-      const latestRequest = await prisma.customerRecoveryRequest.findFirst({
-        where: {
-          emailHash,
-          tokenHash: { not: null },
-          consumedAt: null,
-          expiresAt: { gt: now },
-          attempts: { lt: maxCodeAttempts },
-        },
-        orderBy: { createdAt: "desc" },
-        select: { id: true, customerId: true, tokenHash: true, attempts: true },
+      const tokenHash = hashRecoveryKey("token", body.token);
+      const claimed = await prisma.$transaction(async (transaction) => {
+        const recovery = await transaction.customerRecoveryRequest.findFirst({
+          where: { tokenHash, consumedAt: null, expiresAt: { gt: now }, customerId: { not: null } },
+          select: { id: true, customerId: true },
+        });
+        if (!recovery?.customerId) return null;
+
+        const consumed = await transaction.customerRecoveryRequest.updateMany({
+          where: { id: recovery.id, tokenHash, consumedAt: null, expiresAt: { gt: now } },
+          data: { consumedAt: now, attempts: { increment: 1 } },
+        });
+        if (consumed.count !== 1) return null;
+
+        const customer = await transaction.customer.update({
+          where: { id: recovery.customerId },
+          data: { sessionVersion: { increment: 1 } },
+          select: { id: true, email: true, authUserId: true },
+        });
+        return customer;
       });
 
-      if (!latestRequest || !latestRequest.tokenHash ||
-        !safeHashEqual(latestRequest.tokenHash, tokenHash) || !latestRequest.customerId) {
-        if (latestRequest) {
-          const attempts = latestRequest.attempts + 1;
-          await prisma.customerRecoveryRequest.updateMany({
-            where: { id: latestRequest.id, consumedAt: null, tokenHash: latestRequest.tokenHash },
-            data: {
-              attempts: { increment: 1 },
-              ...(attempts >= maxCodeAttempts ? { tokenHash: null, consumedAt: now } : {}),
-            },
-          });
+      if (!claimed) return json({ erro: "O link de recuperação é inválido ou expirou." }, 400);
+
+      const admin = createSupabaseAdminClient();
+      let authUserId = claimed.authUserId;
+      if (authUserId) {
+        const { data, error } = await admin.auth.admin.updateUserById(authUserId, { password: body.password });
+        if (error || !data.user) throw error ?? new Error("Supabase não retornou o usuário atualizado.");
+      } else {
+        const { data, error } = await admin.auth.admin.createUser({
+          email: claimed.email,
+          password: body.password,
+          email_confirm: true,
+        });
+        if (error?.code === "email_exists") {
+          const existingUser = await findSupabaseAuthUserByEmail(admin, claimed.email);
+          if (!existingUser) throw error;
+          const { data: updated, error: updateError } = await admin.auth.admin.updateUserById(
+            existingUser.id,
+            { password: body.password, email_confirm: true },
+          );
+          if (updateError || !updated.user) throw updateError ?? new Error("Supabase não retornou o usuário atualizado.");
+          authUserId = updated.user.id;
+        } else {
+          if (error || !data.user) throw error ?? new Error("Supabase não retornou o usuário criado.");
+          authUserId = data.user.id;
         }
-        return json({ erro: "Código inválido ou expirado." }, 400);
+        const linked = await prisma.customer.updateMany({
+          where: { id: claimed.id, authUserId: null },
+          data: { authUserId, passwordHash: null },
+        });
+        if (linked.count !== 1) {
+          const current = await prisma.customer.findUnique({
+            where: { id: claimed.id },
+            select: { authUserId: true },
+          });
+          if (current?.authUserId !== authUserId) {
+            throw new Error("Não foi possível vincular a conta recuperada ao Supabase.");
+          }
+        }
       }
 
-      const passwordHash = await hashCustomerPassword(body.password);
-      const completed = await prisma.$transaction(async (transaction) => {
-        const claimed = await transaction.customerRecoveryRequest.updateMany({
-          where: {
-            id: latestRequest.id,
-            customerId: latestRequest.customerId,
-            tokenHash: latestRequest.tokenHash,
-            consumedAt: null,
-            expiresAt: { gt: now },
-            attempts: { lt: maxCodeAttempts },
-          },
-          data: { tokenHash: null, consumedAt: now },
-        });
-        if (claimed.count !== 1) return false;
-
-        await transaction.customer.update({
-          where: { id: latestRequest.customerId! },
-          data: { passwordHash, sessionVersion: { increment: 1 } },
-        });
-        await transaction.customerRecoveryRequest.updateMany({
-          where: { customerId: latestRequest.customerId, consumedAt: null },
-          data: { tokenHash: null, consumedAt: now },
-        });
-        return true;
-      });
-
-      if (!completed) return json({ erro: "Código inválido ou expirado." }, 400);
       return json({ mensagem: "Senha redefinida. Entre com sua nova senha." });
     } catch (error) {
-      console.error("Falha ao redefinir a senha do cliente:", error);
+      console.error("Falha ao concluir a recuperação do cliente:", error);
       return json({ erro: "Não foi possível redefinir a senha agora." }, 503);
     }
   }

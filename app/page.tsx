@@ -3,6 +3,7 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
+import { QRCodeSVG } from "qrcode.react";
 
 type Category = { id: string; name: string; icon: string; count: number };
 type Product = {
@@ -14,6 +15,7 @@ type Product = {
   originalPrice: number;
   promotionPercent: number;
   images: string[];
+  stock: number;
   inStock: boolean;
   badge: string;
   icon: string;
@@ -21,7 +23,7 @@ type Product = {
 };
 type CartItem = { id: string; quantity: number };
 type ShippingOption = {
-  codigo: "LOCAL" | "TERCEIRIZADA";
+  codigo: string;
   nome: string;
   prazo: string;
   preco: number;
@@ -89,7 +91,14 @@ export default function Home() {
   const [paymentMethod, setPaymentMethod] = useState("pix");
   const [cashChangeFor, setCashChangeFor] = useState("");
   const [orderError, setOrderError] = useState("");
-  const [orderResult, setOrderResult] = useState<{ id: string; total: number; whatsappUrl: string; shippingPending: boolean } | null>(null);
+  const [orderResult, setOrderResult] = useState<{
+    id: string;
+    total: number;
+    whatsappUrl: string;
+    shippingPending: boolean;
+    pixPayload: string | null;
+  } | null>(null);
+  const [pixCopied, setPixCopied] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -178,7 +187,9 @@ export default function Home() {
 
   const cartItems = cart.flatMap((item) => {
     const product = products.find((entry) => entry.id === item.id);
-    return product ? [{ ...product, quantity: item.quantity }] : [];
+    return product && product.stock > 0
+      ? [{ ...product, quantity: Math.min(item.quantity, product.stock) }]
+      : [];
   });
   const itemCount = cartItems.reduce((sum, item) => sum + item.quantity, 0);
   const subtotal = cartItems.reduce((sum, item) => sum + item.price * item.quantity, 0);
@@ -191,14 +202,22 @@ export default function Home() {
       setToast("Este produto está sem estoque.");
       return false;
     }
+    const alreadyInCart = cart.find((item) => item.id === product.id)?.quantity ?? 0;
+    const quantityToAdd = Math.min(quantity, product.stock - alreadyInCart);
+    if (quantityToAdd <= 0) {
+      setToast(`Você já adicionou todo o estoque disponível de ${product.name}.`);
+      return false;
+    }
     setCart((current) => {
       const item = current.find((entry) => entry.id === product.id);
       if (item) {
-        return current.map((entry) => entry.id === product.id ? { ...entry, quantity: entry.quantity + quantity } : entry);
+        return current.map((entry) => entry.id === product.id ? { ...entry, quantity: entry.quantity + quantityToAdd } : entry);
       }
-      return [...current, { id: product.id, quantity }];
+      return [...current, { id: product.id, quantity: quantityToAdd }];
     });
-    setToast(`${quantity} unidade(s) de ${product.name} adicionada(s) ao carrinho.`);
+    setToast(quantityToAdd < quantity
+      ? `Só há ${product.stock} unidade(s) de ${product.name} disponível(is).`
+      : `${quantityToAdd} unidade(s) de ${product.name} adicionada(s) ao carrinho.`);
     return true;
   }
 
@@ -209,9 +228,11 @@ export default function Home() {
   }
 
   function setProductQuantity(productId: string, value: number) {
+    const product = products.find((entry) => entry.id === productId);
+    if (!product) return;
     setCardQuantities((current) => ({
       ...current,
-      [productId]: Math.max(1, value),
+      [productId]: Math.min(product.stock, Math.max(1, value)),
     }));
   }
 
@@ -236,7 +257,7 @@ export default function Home() {
             <div className="quantity-control product-quantity" aria-label={`Quantidade de ${product.name}`}>
               <button type="button" onClick={() => setProductQuantity(product.id, (cardQuantities[product.id] ?? 1) - 1)} disabled={!product.inStock || (cardQuantities[product.id] ?? 1) <= 1} aria-label={`Diminuir quantidade de ${product.name}`}>−</button>
               <span>{cardQuantities[product.id] ?? 1}</span>
-              <button type="button" onClick={() => setProductQuantity(product.id, (cardQuantities[product.id] ?? 1) + 1)} disabled={!product.inStock} aria-label={`Aumentar quantidade de ${product.name}`}>+</button>
+              <button type="button" onClick={() => setProductQuantity(product.id, (cardQuantities[product.id] ?? 1) + 1)} disabled={!product.inStock || (cardQuantities[product.id] ?? 1) >= product.stock} aria-label={`Aumentar quantidade de ${product.name}`}>+</button>
             </div>
             <button className="add-button" onClick={() => addToCart(product, cardQuantities[product.id] ?? 1)} disabled={!product.inStock}>Adicionar</button>
           </div>
@@ -253,6 +274,11 @@ export default function Home() {
     const product = products.find((entry) => entry.id === productId);
     if (product && !product.inStock) {
       setToast("Este produto está sem estoque.");
+      return;
+    }
+    if (product && quantity > product.stock) {
+      setCart((current) => current.map((entry) => entry.id === productId ? { ...entry, quantity: product.stock } : entry));
+      setToast(`Só há ${product.stock} unidade(s) de ${product.name} disponível(is).`);
       return;
     }
     setCart((current) => current.map((entry) => entry.id === productId ? { ...entry, quantity } : entry));
@@ -336,7 +362,14 @@ export default function Home() {
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.erro || "Não foi possível registrar o pedido.");
-      setOrderResult({ id: data.id, total: data.total, whatsappUrl: data.whatsappUrl, shippingPending: data.fretePendente });
+      setOrderResult({
+        id: data.id,
+        total: data.total,
+        whatsappUrl: data.whatsappUrl,
+        shippingPending: data.fretePendente,
+        pixPayload: typeof data.pixPayload === "string" ? data.pixPayload : null,
+      });
+      setPixCopied(false);
       setCart([]);
       setShipping([]);
       setSelectedShipping("");
@@ -344,6 +377,18 @@ export default function Home() {
       setToast("Pedido registrado. Envie o resumo pelo WhatsApp.");
     } catch (error) {
       setOrderError(error instanceof Error ? error.message : "Erro ao registrar pedido.");
+    }
+  }
+
+  async function copyPixCode() {
+    const payload = orderResult?.pixPayload;
+    if (!payload) return;
+    try {
+      await navigator.clipboard.writeText(payload);
+      setPixCopied(true);
+      setToast("Código Pix copiado.");
+    } catch {
+      setToast("Não foi possível copiar o código Pix. Use o QR code.");
     }
   }
 
@@ -381,7 +426,7 @@ export default function Home() {
               <a className="button button-primary" href="#catalogo">Explorar o catálogo <span aria-hidden="true">↗</span></a>
               <Link className="button button-quiet" href="/cliente">Informar meu endereço</Link>
             </div>
-            <div className="hero-proof"><span>✦</span> Entrega por CEP na cidade <i /> Terceirizada sob consulta</div>
+            <div className="hero-proof"><span>✦</span> Entrega local por CEP <i /> Envio para outras cidades sob consulta</div>
           </div>
           <div className="hero-art" aria-hidden="true">
             <div className="orbit orbit-one" /><div className="orbit orbit-two" />
@@ -393,7 +438,7 @@ export default function Home() {
 
         <section className="value-strip" aria-label="Vantagens da loja">
           <div><span className="value-icon">01</span><span><strong>Seleção cuidadosa</strong><small>Qualidade em cada detalhe</small></span></div>
-          <div><span className="value-icon">02</span><span><strong>Entrega local</strong><small>Valor conforme seu CEP</small></span></div>
+          <div><span className="value-icon">02</span><span><strong>Entrega por CEP</strong><small>Local, Correios ou terceirizada</small></span></div>
           <div><span className="value-icon">03</span><span><strong>Compra simples</strong><small>Atendimento próximo e direto</small></span></div>
         </section>
 
@@ -422,7 +467,7 @@ export default function Home() {
         </section>
 
         <section className="shipping-section section-wrap" id="frete">
-          <div className="shipping-copy"><span className="eyebrow">ENTREGA POR CEP</span><h2>Descubra as opções<br />para o seu <em>endereço.</em></h2><p>Consulte as tarifas de entrega local na cidade da loja ou solicite uma cotação de entrega terceirizada.</p><div className="shipping-note"><span>✦</span> Não precisa entrar na conta para consultar o frete.</div></div>
+          <div className="shipping-copy"><span className="eyebrow">ENTREGA POR CEP</span><h2>Descubra as opções<br />para o seu <em>endereço.</em></h2><p>Consulte as tarifas de entrega local na cidade da loja e, para outros CEPs, as opções dos Correios quando disponíveis ou a cotação de entrega terceirizada pelo WhatsApp.</p><div className="shipping-note"><span>✦</span> Não precisa entrar na conta para consultar o frete.</div></div>
           <div className="shipping-card">
             <form onSubmit={calculateGuestShipping}>
               <label htmlFor="guest-cep">Digite seu CEP</label>
@@ -443,11 +488,23 @@ export default function Home() {
         <section className="payment-section section-wrap" id="pagamento">
           <div className="section-heading"><div><span className="eyebrow">PAGAMENTO</span><h2>Finalize com <em>tranquilidade.</em></h2></div><p>Seu pedido é salvo no banco de dados. A confirmação financeira é feita manualmente pela loja.</p></div>
           <div className="payment-grid">
-            <div className="payment-card"><span>PIX</span><h3>Pix</h3><p>5% de desconto no subtotal. Chave e confirmação devem ser combinadas com a loja.</p></div>
+            <div className="payment-card"><span>PIX</span><h3>Pix</h3><p>5% de desconto no subtotal. Após confirmar o pedido, escaneie o QR code ou copie o código Pix.</p></div>
             <div className="payment-card"><span>CC</span><h3>Cartão de crédito</h3><p>Informe sua preferência de pagamento no pedido. O site não coleta dados do cartão.</p></div>
             <div className="payment-card"><span>BL</span><h3>Boleto</h3><p>O site não emite boleto. A loja orientará você após receber o pedido.</p></div>
           </div>
-          {orderResult ? <div className="order-success"><span className="success-mark">✓</span><div><strong>Pedido registrado</strong><p>Número: <b>{orderResult.id}</b> · {orderResult.shippingPending ? "Frete a combinar" : `Total: ${money(orderResult.total)}`}<br />O WhatsApp abrirá com os dados do pedido preenchidos. Toque em enviar para encaminhá-los à loja.</p><a className="button button-primary whatsapp-order-button" href={orderResult.whatsappUrl} target="_blank" rel="noreferrer">Enviar resumo pelo WhatsApp <span>↗</span></a></div></div> : null}
+          {orderResult ? <div className="order-success"><span className="success-mark">✓</span><div><strong>Pedido registrado</strong><p>Número: <b>{orderResult.id}</b> · {orderResult.shippingPending ? "Frete a combinar" : `Total: ${money(orderResult.total)}`}<br />O WhatsApp abrirá com os dados do pedido preenchidos. Toque em enviar para encaminhá-los à loja.</p><a className="button button-primary whatsapp-order-button" href={orderResult.whatsappUrl} target="_blank" rel="noreferrer">Enviar resumo pelo WhatsApp <span>↗</span></a>
+            {orderResult.pixPayload ? <div className="pix-payment">
+              <div className="pix-payment-qr"><QRCodeSVG value={orderResult.pixPayload} size={220} level="M" marginSize={4} title="QR code de pagamento Pix" /></div>
+              <div className="pix-payment-content">
+                <strong>Pagamento via Pix</strong>
+                <p>{orderResult.shippingPending
+                  ? "O frete será combinado pelo WhatsApp. Este QR code não fixa um valor; informe o total combinado no aplicativo do banco."
+                  : `Escaneie o QR code para pagar ${money(orderResult.total)}.`}</p>
+                <button className="button button-outline" type="button" onClick={() => void copyPixCode()}>{pixCopied ? "Código Pix copiado" : "Copiar código Pix"}</button>
+                <p className="pix-payment-note">O pagamento ainda precisa ser confirmado manualmente pela loja.</p>
+              </div>
+            </div> : null}
+          </div></div> : null}
           {checkoutOpen ? <form className="checkout-form" onSubmit={submitOrder} id="checkout">
             <div className="checkout-heading"><div><span className="eyebrow">QUASE LÁ</span><h3>Confirme seu pedido</h3></div><button type="button" className="text-button" onClick={() => setCheckoutOpen(false)}>Fechar</button></div>
             <div className="checkout-customer">
@@ -471,6 +528,7 @@ export default function Home() {
               <label>Forma de pagamento<select value={paymentMethod} onChange={(event) => setPaymentMethod(event.target.value)}><option value="pix">Pix · 5% de desconto</option><option value="dinheiro">Dinheiro</option><option value="cartao">Cartão de crédito</option><option value="boleto">Boleto</option></select></label>
               {paymentMethod === "dinheiro" ? <label>Precisa de troco para (opcional)<input type="number" min={subtotal - pixDiscount} step="0.01" value={cashChangeFor} onChange={(event) => setCashChangeFor(event.target.value)} placeholder="Ex.: 50,00" /></label> : null}
             </div>
+            {paymentMethod === "pix" ? <p className="pix-checkout-hint">O QR code com o valor calculado será exibido depois que o pedido for registrado.</p> : null}
             {chosenShipping ? <div className="order-totals"><span>Subtotal <b>{money(subtotal)}</b></span><span>Frete <b>{chosenShipping.cotacaoPendente ? "A combinar pelo WhatsApp" : chosenShipping.gratis ? "Grátis" : money(chosenShipping.preco)}</b></span>{pixDiscount > 0 ? <span>Desconto Pix <b>− {money(pixDiscount)}</b></span> : null}<span className="grand-total">{chosenShipping.cotacaoPendente ? "Total sem frete" : "Total"} <b>{money(total)}</b></span>{chosenShipping.cotacaoPendente ? <small>O valor da entrega terceirizada será confirmado no WhatsApp.</small> : null}</div> : null}
             {orderError ? <p className="form-error">{orderError}</p> : null}
             <button className="button button-primary submit-order" type="submit" disabled={!chosenShipping || shippingLoading}>Confirmar pedido e abrir WhatsApp <span>↗</span></button>
@@ -513,7 +571,7 @@ export default function Home() {
               <div className="quantity-control" aria-label={`Quantidade de ${selectedProduct.name}`}>
                 <button type="button" onClick={() => setDetailQuantity((current) => Math.max(1, current - 1))} disabled={detailQuantity <= 1} aria-label="Diminuir quantidade">−</button>
                 <span>{detailQuantity}</span>
-                <button type="button" onClick={() => setDetailQuantity((current) => current + 1)} disabled={!selectedProduct.inStock} aria-label="Aumentar quantidade">+</button>
+                <button type="button" onClick={() => setDetailQuantity((current) => Math.min(selectedProduct.stock, current + 1))} disabled={!selectedProduct.inStock || detailQuantity >= selectedProduct.stock} aria-label="Aumentar quantidade">+</button>
               </div>
               <button className="button button-primary" onClick={() => { if (addToCart(selectedProduct, detailQuantity)) setSelectedProduct(null); }} disabled={!selectedProduct.inStock}>Adicionar ao carrinho</button>
             </div>
@@ -523,7 +581,7 @@ export default function Home() {
 
       {cartOpen ? <div className="drawer-backdrop" onClick={() => setCartOpen(false)} role="presentation"><aside className="cart-drawer" onClick={(event) => event.stopPropagation()} aria-label="Carrinho de compras">
         <div className="drawer-heading"><div><span className="eyebrow">SUA SELEÇÃO</span><h2>Carrinho <small>({itemCount})</small></h2></div><button className="close-button" onClick={() => setCartOpen(false)} aria-label="Fechar carrinho">×</button></div>
-        <div className="drawer-items">{cartItems.length ? cartItems.map((item) => <div className="drawer-item" key={item.id}><span className="drawer-item-icon">{item.icon}</span><div className="drawer-item-info"><strong>{item.name}</strong><small>{money(item.price)} cada</small><div className="quantity-control"><button onClick={() => updateQuantity(item.id, item.quantity - 1)} aria-label="Diminuir quantidade">−</button><span>{item.quantity}</span><button onClick={() => updateQuantity(item.id, item.quantity + 1)} aria-label="Aumentar quantidade">+</button></div></div><button className="remove-item" onClick={() => updateQuantity(item.id, 0)} aria-label={`Remover ${item.name}`}>×</button></div>) : <div className="cart-empty"><span>✳</span><p>Seu carrinho ainda está vazio.</p><button className="text-button" onClick={() => setCartOpen(false)}>Voltar ao catálogo</button></div>}</div>
+        <div className="drawer-items">{cartItems.length ? cartItems.map((item) => <div className="drawer-item" key={item.id}><span className="drawer-item-icon">{item.icon}</span><div className="drawer-item-info"><strong>{item.name}</strong><small>{money(item.price)} cada</small><div className="quantity-control"><button onClick={() => updateQuantity(item.id, item.quantity - 1)} aria-label="Diminuir quantidade">−</button><span>{item.quantity}</span><button onClick={() => updateQuantity(item.id, item.quantity + 1)} disabled={item.quantity >= item.stock} aria-label="Aumentar quantidade">+</button></div></div><button className="remove-item" onClick={() => updateQuantity(item.id, 0)} aria-label={`Remover ${item.name}`}>×</button></div>) : <div className="cart-empty"><span>✳</span><p>Seu carrinho ainda está vazio.</p><button className="text-button" onClick={() => setCartOpen(false)}>Voltar ao catálogo</button></div>}</div>
         <div className="drawer-footer"><div className="drawer-subtotal"><span>Subtotal</span><strong>{money(subtotal)}</strong></div><p>O frete é calculado pelo CEP no checkout.</p><button className="button button-primary" onClick={beginCheckout} disabled={!cartItems.length}>Continuar para checkout <span>↗</span></button></div>
       </aside></div> : null}
 

@@ -6,11 +6,15 @@ import {
   CUSTOMER_SESSION_MAX_AGE,
   getCustomerIdFromSession,
   hashCustomerCpf,
-  hashCustomerPassword,
   isSameCustomerOrigin,
   normalizeCpf,
   verifyCustomerPassword,
 } from "@/lib/customer-auth";
+import {
+  createSupabaseAdminClient,
+  createSupabasePublicClient,
+  findSupabaseAuthUserByEmail,
+} from "@/lib/supabase-auth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -66,20 +70,102 @@ export async function POST(request: NextRequest) {
       if (!cpf) {
         return NextResponse.json({ erro: "Informe um CPF válido." }, { status: 400 });
       }
-      customer = await prisma.customer.create({
-        data: {
-          name: body.name.trim(),
-          email,
-          phone: body.phone.trim(),
-          passwordHash: await hashCustomerPassword(body.password),
-          cpfHash: hashCustomerCpf(cpf),
-        },
-        select: { id: true, name: true, email: true, phone: true, sessionVersion: true },
+      const supabaseAdmin = createSupabaseAdminClient();
+      const { data: authUser, error: createAuthError } = await supabaseAdmin.auth.admin.createUser({
+        email,
+        password: body.password,
+        email_confirm: true,
       });
+      if (createAuthError || !authUser.user) {
+        if (createAuthError) console.error("Falha ao criar usuário no Supabase Auth:", createAuthError);
+        return NextResponse.json({ erro: "Não foi possível criar a conta com esses dados. Confira as informações ou faça login." }, { status: 409 });
+      }
+
+      try {
+        customer = await prisma.customer.create({
+          data: {
+            name: body.name.trim(),
+            email,
+            phone: body.phone.trim(),
+            authUserId: authUser.user.id,
+            passwordHash: null,
+            cpfHash: hashCustomerCpf(cpf),
+          },
+          select: { id: true, name: true, email: true, phone: true, sessionVersion: true },
+        });
+      } catch (createCustomerError) {
+        const { error: deleteAuthError } = await supabaseAdmin.auth.admin.deleteUser(authUser.user.id);
+        if (deleteAuthError) console.error("Falha ao limpar usuário Supabase após erro no cadastro Prisma:", deleteAuthError);
+        throw createCustomerError;
+      }
     } else {
-      const existing = await prisma.customer.findUnique({ where: { email } });
-      if (!existing || !(await verifyCustomerPassword(body.password, existing.passwordHash))) {
-        return NextResponse.json({ erro: "E-mail ou senha incorretos." }, { status: 401 });
+      const { data: signIn, error: signInError } = await createSupabasePublicClient().auth.signInWithPassword({
+        email,
+        password: body.password,
+      });
+      if (signInError && (
+        signInError.status === 0 ||
+        (signInError.status !== undefined && signInError.status >= 429)
+      )) {
+        throw signInError;
+      }
+      let existing = await prisma.customer.findUnique({ where: { email } });
+      if (signIn.user) {
+        if (!existing) {
+          console.error("Usuário do Supabase Auth sem cadastro correspondente no Prisma:", signIn.user.id);
+          return NextResponse.json({ erro: "Não foi possível acessar a conta agora." }, { status: 503 });
+        }
+        if (existing.authUserId && existing.authUserId !== signIn.user.id) {
+          console.error("Vínculo Supabase divergente para cliente:", existing.id);
+          return NextResponse.json({ erro: "Não foi possível acessar a conta agora." }, { status: 503 });
+        }
+        if (!existing.authUserId) {
+          existing = await prisma.customer.update({
+            where: { id: existing.id },
+            data: { authUserId: signIn.user.id, passwordHash: null },
+          });
+        }
+      } else {
+        if (!existing || existing.authUserId || !existing.passwordHash ||
+          !(await verifyCustomerPassword(body.password, existing.passwordHash))) {
+          return NextResponse.json({ erro: "E-mail ou senha incorretos." }, { status: 401 });
+        }
+
+        let migratedAuthUserId: string;
+        try {
+          const supabaseAdmin = createSupabaseAdminClient();
+          const { data: migratedUser, error: migrationError } = await supabaseAdmin.auth.admin.createUser({
+            email,
+            password: body.password,
+            email_confirm: true,
+          });
+          if (migrationError?.code === "email_exists") {
+            const existingAuthUser = await findSupabaseAuthUserByEmail(supabaseAdmin, email);
+            if (!existingAuthUser) throw migrationError;
+
+            const { data: updatedUser, error: updateError } = await supabaseAdmin.auth.admin.updateUserById(
+              existingAuthUser.id,
+              { password: body.password, email_confirm: true },
+            );
+            if (updateError || !updatedUser.user) {
+              throw updateError ?? new Error("Supabase não retornou o usuário atualizado.");
+            }
+            migratedAuthUserId = updatedUser.user.id;
+          } else {
+            if (migrationError || !migratedUser.user) {
+              throw migrationError ?? new Error("Supabase não retornou o usuário criado.");
+            }
+            migratedAuthUserId = migratedUser.user.id;
+          }
+        } catch (migrationError) {
+          console.error("Falha ao migrar conta legada para Supabase Auth:", migrationError);
+          return NextResponse.json({ erro: "Não foi possível migrar sua conta agora. Tente novamente." }, { status: 503 });
+        }
+
+        existing = await prisma.customer.update({
+          where: { id: existing.id },
+          data: { authUserId: migratedAuthUserId, passwordHash: null },
+        });
       }
       customer = {
         id: existing.id,

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCustomerIdFromSession } from "@/lib/customer-auth";
 import { prisma } from "@/lib/prisma";
+import { createPixPayload, normalizeCnpjPixKey } from "@/lib/pix";
 import { isShippingCode, quoteShipping } from "@/lib/shipping";
 
 export const runtime = "nodejs";
@@ -37,13 +38,16 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ erro: "Confira os itens, a entrega e a forma de pagamento." }, { status: 400 });
   }
   const paymentMethod = body.pagamento as (typeof paymentMethods)[number];
+  const pixKey = paymentMethod === "pix" ? normalizeCnpjPixKey(process.env.PIX_CHAVE) : null;
+  if (paymentMethod === "pix" && !pixKey) {
+    return NextResponse.json({ erro: "A chave Pix da loja não está configurada como um CNPJ válido." }, { status: 503 });
+  }
 
   const requestedItems: Array<{ id?: unknown; quantidade?: unknown }> = body.itens;
   if (requestedItems.some((item) =>
     typeof item.id !== "string" ||
-    !Number.isInteger(item.quantidade) ||
-    Number(item.quantidade) < 1 ||
-    Number(item.quantidade) > 20
+    !Number.isSafeInteger(item.quantidade) ||
+    Number(item.quantidade) < 1
   )) {
     return NextResponse.json({ erro: "Um ou mais itens do pedido são inválidos." }, { status: 400 });
   }
@@ -92,8 +96,8 @@ export async function POST(request: NextRequest) {
     if (!shippingOption) {
       return NextResponse.json({
         erro: body.frete === "LOCAL"
-          ? `Ainda não há entrega local configurada para esse CEP. Confira o endereço ou escolha a entrega terceirizada.`
-          : "Opção de entrega inválida.",
+          ? "Ainda não há entrega local configurada para esse CEP. Confira o endereço ou escolha outra opção de entrega."
+          : "Essa opção de entrega não está disponível para o seu CEP agora. Consulte o frete novamente e escolha outra opção.",
       }, { status: 400 });
     }
     if (customer.city && (
@@ -106,17 +110,19 @@ export async function POST(request: NextRequest) {
 
     const subtotalInCents = orderItems.reduce((sum, item) => sum + item.unitPriceInCents * item.quantity, 0);
     const discountInCents = paymentMethod === "pix" ? Math.round(subtotalInCents * 0.05) : 0;
-    const totalBeforeShipping = subtotalInCents - discountInCents;
+    const shippingPending = shippingOption.quotePending;
+    const shippingInCents = shippingOption.priceInCents;
+    // Troco cobre o total com frete quando o frete é conhecido (entrega
+    // local incluída no pedido final); na terceirizada, o frete é a
+    // combinar pelo WhatsApp e o troco cobre só os produtos.
+    const totalParaTroco = subtotalInCents - discountInCents + (shippingPending ? 0 : shippingInCents);
     const cashChangeForInCents = paymentMethod === "dinheiro" && typeof body.trocoPara === "number" &&
       Number.isFinite(body.trocoPara) && body.trocoPara > 0
       ? Math.round(body.trocoPara * 100)
       : 0;
-    if (cashChangeForInCents > 0 && cashChangeForInCents < totalBeforeShipping) {
-      return NextResponse.json({ erro: "O valor informado para troco deve cobrir ao menos o valor dos produtos." }, { status: 400 });
+    if (cashChangeForInCents > 0 && cashChangeForInCents < totalParaTroco) {
+      return NextResponse.json({ erro: "O valor informado para troco deve cobrir o total do pedido, já com o frete." }, { status: 400 });
     }
-
-    const shippingPending = shippingOption.quotePending;
-    const shippingInCents = shippingOption.priceInCents;
     const totalInCents = subtotalInCents + shippingInCents - discountInCents;
     const order = await prisma.$transaction(async (transaction) => {
       for (const item of orderItems) {
@@ -170,20 +176,33 @@ export async function POST(request: NextRequest) {
       `Telefone: ${customer.phone}`,
       "Itens:",
       ...orderItems.map((item) => `• ${item.quantity}x ${item.productName} – ${money(item.unitPriceInCents * item.quantity)}`),
-      `Entrega: ${shippingOption.code === "LOCAL" ? "Entrega local" : "Terceirizada (valor a combinar pelo WhatsApp)"}`,
+      `Entrega: ${shippingOption.code === "LOCAL"
+        ? shippingOption.name
+        : shippingOption.code === "TERCEIRIZADA"
+          ? "Terceirizada (valor a combinar pelo WhatsApp)"
+          : `${shippingOption.name} · ${shippingOption.deliveryTime}`}`,
       deliveryAddress,
       `Pagamento: ${paymentLabel}`,
       `Subtotal: ${money(subtotalInCents)}`,
+      ...(discountInCents > 0 ? [`Desconto Pix: − ${money(discountInCents)}`] : []),
       `Frete: ${shippingPending ? "A combinar pelo WhatsApp" : money(shippingInCents)}`,
       `${shippingPending ? "TOTAL (sem frete):" : "TOTAL:"} ${money(totalInCents)}`,
     ].join("\n");
     const whatsappUrl = `https://wa.me/${whatsapp}?text=${encodeURIComponent(orderSummary)}`;
+    const pixPayload = pixKey ? createPixPayload({
+      key: pixKey,
+      amountInCents: shippingPending ? null : totalInCents,
+      merchantName: store?.name || "Rachid Head Shop",
+      city: process.env.PIX_CIDADE?.trim() || store?.city || "Fortaleza",
+      transactionId: order.id,
+    }) : null;
 
     return NextResponse.json({
       id: order.id,
       status: order.status,
       total: order.totalInCents / 100,
       fretePendente: shippingPending,
+      pixPayload,
       whatsappUrl,
       mensagem: "Pedido registrado. Abra o WhatsApp para enviar o resumo à loja.",
     }, { status: 201 });
