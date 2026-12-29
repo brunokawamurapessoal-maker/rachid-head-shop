@@ -1,0 +1,4 @@
+Contact: https://wa.me/5585988549385
+Preferred-Languages: pt-BR
+Canonical: https://rachidheadshop.com.br/.well-known/security.txt
+Expires: 2027-12-29T00:00:00.000Z
